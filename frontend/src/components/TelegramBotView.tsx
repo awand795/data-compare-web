@@ -437,6 +437,8 @@ export const TelegramBotView: React.FC = () => {
   // Search & Filter in List View
   const [searchQuery, setSearchQuery] = useState('');
   const [filterBotId, setFilterBotId] = useState('ALL');
+  const [contactSearchQuery, setContactSearchQuery] = useState('');
+  const [contactFilterBotId, setContactFilterBotId] = useState('ALL');
 
   // Schema & Views
   const [schemas, setSchemas] = useState<string[]>([]);
@@ -2440,15 +2442,36 @@ export const TelegramBotView: React.FC = () => {
         {/* =========================================================================
             TAB 2: MASTER KONTAK
         ========================================================================= */}
-        {activeTab === 'contacts' && (
+        {activeTab === 'contacts' && (() => {
+          const q = contactSearchQuery.trim().toLowerCase();
+          const normalizedPhoneQuery = q.startsWith('0') ? '62' + q.slice(1) : q;
+          const filteredContacts = contacts.filter(c => {
+            const matchesBot = contactFilterBotId === 'ALL' || c.botId === contactFilterBotId;
+            if (!matchesBot) return false;
+            if (!q) return true;
+            const fullName = `${c.firstName || ''} ${c.lastName || ''}`.trim().toLowerCase();
+            const username = (c.username || '').toLowerCase();
+            const displayPhone = (c.phoneNumber || c.phone || '').toLowerCase();
+            const chatId = (c.chatId || '').toLowerCase();
+            return (
+              fullName.includes(q) ||
+              username.includes(q.replace(/^@/, '')) ||
+              `@${username}`.includes(q) ||
+              displayPhone.includes(q) ||
+              (normalizedPhoneQuery !== q && displayPhone.includes(normalizedPhoneQuery)) ||
+              chatId.includes(q)
+            );
+          });
+
+          return (
           <div className="max-w-7xl mx-auto space-y-4">
             {/* Master Contacts Table */}
             <div className="bg-bg-panel border border-border-main rounded-xl p-5 shadow-sm space-y-4">
-              <div className="flex items-center justify-between border-b border-border-main pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-main pb-3">
                 <div>
                   <h3 className="text-sm font-bold flex items-center gap-2">
                     <Users className="w-4 h-4 text-sky-400" />
-                    Master Kontak Telegram Terdaftar ({contacts.length})
+                    Master Kontak Telegram Terdaftar ({filteredContacts.length}{filteredContacts.length !== contacts.length ? ` / ${contacts.length}` : ''})
                   </h3>
                   <p className="text-xs text-text-muted">
                     Daftar pengguna yang sudah terhubung dengan Bot Telegram (diperbarui otomatis secara real-time).
@@ -2464,6 +2487,46 @@ export const TelegramBotView: React.FC = () => {
                 </button>
               </div>
 
+              {/* Search & Bot Filter Toolbar */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative flex-1 min-w-[240px]">
+                  <Search className="w-3.5 h-3.5 text-text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={contactSearchQuery}
+                    onChange={e => setContactSearchQuery(e.target.value)}
+                    placeholder="Cari nama, @username, nomor HP (08.../628...), atau Chat ID..."
+                    className="w-full bg-bg-editor border border-border-main rounded-lg pl-8 pr-8 py-1.5 text-xs text-text-main outline-none focus:border-sky-500"
+                  />
+                  {contactSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setContactSearchQuery('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main cursor-pointer"
+                      title="Hapus pencarian"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  value={contactFilterBotId}
+                  onChange={e => setContactFilterBotId(e.target.value)}
+                  className="bg-bg-editor border border-border-main rounded-lg px-3 py-1.5 text-xs font-semibold text-text-main outline-none focus:border-sky-500 min-w-[180px]"
+                >
+                  <option value="ALL">Semua Bot ({contacts.length})</option>
+                  {bots.map(bot => {
+                    const countForBot = contacts.filter(c => c.botId === bot.id).length;
+                    return (
+                      <option key={bot.id} value={bot.id}>
+                        {bot.name} ({countForBot})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -2477,7 +2540,7 @@ export const TelegramBotView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-main/50">
-                    {contacts.map(c => {
+                    {filteredContacts.map(c => {
                       const b = bots.find(bot => bot.id === c.botId);
                       const displayPhone = c.phoneNumber || c.phone;
                       return (
@@ -2517,10 +2580,12 @@ export const TelegramBotView: React.FC = () => {
                       );
                     })}
 
-                    {contacts.length === 0 && (
+                    {filteredContacts.length === 0 && (
                       <tr>
                         <td colSpan={6} className="py-8 text-center text-text-muted">
-                          Belum ada kontak terdaftar. Karyawan dapat membuka bot dan klik <b>/start</b> untuk mendaftarkan nomor HP mereka secara otomatis.
+                          {contacts.length === 0
+                            ? <>Belum ada kontak terdaftar. Karyawan dapat membuka bot dan klik <b>/start</b> untuk mendaftarkan nomor HP mereka secara otomatis.</>
+                            : 'Tidak ada kontak yang cocok dengan pencarian atau filter bot.'}
                         </td>
                       </tr>
                     )}
@@ -2529,7 +2594,8 @@ export const TelegramBotView: React.FC = () => {
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* =========================================================================
             TAB 3: PENGATURAN BOT & MTPROTO
