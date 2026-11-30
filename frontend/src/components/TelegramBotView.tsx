@@ -439,6 +439,8 @@ export const TelegramBotView: React.FC = () => {
   const [filterBotId, setFilterBotId] = useState('ALL');
   const [contactSearchQuery, setContactSearchQuery] = useState('');
   const [contactFilterBotId, setContactFilterBotId] = useState('ALL');
+  const [contactPage, setContactPage] = useState(1);
+  const [contactPageSize, setContactPageSize] = useState(25);
 
   // Schema & Views
   const [schemas, setSchemas] = useState<string[]>([]);
@@ -2463,6 +2465,11 @@ export const TelegramBotView: React.FC = () => {
             );
           });
 
+          const totalContactPages = Math.max(1, Math.ceil(filteredContacts.length / contactPageSize));
+          const safeContactPage = Math.min(contactPage, totalContactPages);
+          const contactStartIdx = (safeContactPage - 1) * contactPageSize;
+          const paginatedContacts = filteredContacts.slice(contactStartIdx, contactStartIdx + contactPageSize);
+
           return (
           <div className="max-w-7xl mx-auto space-y-4">
             {/* Master Contacts Table */}
@@ -2494,7 +2501,7 @@ export const TelegramBotView: React.FC = () => {
                   <input
                     type="text"
                     value={contactSearchQuery}
-                    onChange={e => setContactSearchQuery(e.target.value)}
+                    onChange={e => { setContactSearchQuery(e.target.value); setContactPage(1); }}
                     placeholder="Cari nama, @username, nomor HP (08.../628...), atau Chat ID..."
                     className="w-full bg-bg-editor border border-border-main rounded-lg pl-8 pr-8 py-1.5 text-xs text-text-main outline-none focus:border-sky-500"
                   />
@@ -2512,7 +2519,7 @@ export const TelegramBotView: React.FC = () => {
 
                 <select
                   value={contactFilterBotId}
-                  onChange={e => setContactFilterBotId(e.target.value)}
+                  onChange={e => { setContactFilterBotId(e.target.value); setContactPage(1); }}
                   className="bg-bg-editor border border-border-main rounded-lg px-3 py-1.5 text-xs font-semibold text-text-main outline-none focus:border-sky-500 min-w-[180px]"
                 >
                   <option value="ALL">Semua Bot ({contacts.length})</option>
@@ -2540,7 +2547,7 @@ export const TelegramBotView: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-main/50">
-                    {filteredContacts.map(c => {
+                    {paginatedContacts.map(c => {
                       const b = bots.find(bot => bot.id === c.botId);
                       const displayPhone = c.phoneNumber || c.phone;
                       return (
@@ -2592,6 +2599,64 @@ export const TelegramBotView: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+
+              {/* Pagination Controls */}
+              {filteredContacts.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border-main text-xs text-text-muted">
+                  <div className="flex items-center gap-2">
+                    <span>
+                      Menampilkan <b>{contactStartIdx + 1}</b>–<b>{Math.min(contactStartIdx + contactPageSize, filteredContacts.length)}</b> dari <b>{filteredContacts.length}</b> kontak
+                    </span>
+                    <select
+                      value={contactPageSize}
+                      onChange={e => { setContactPageSize(Number(e.target.value)); setContactPage(1); }}
+                      className="bg-bg-editor border border-border-main rounded-md px-2 py-1 text-[11px] text-text-main outline-none"
+                    >
+                      {[10, 25, 50, 100].map(sz => (
+                        <option key={sz} value={sz}>{sz} / hal</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safeContactPage <= 1}
+                      onClick={() => setContactPage(1)}
+                      className="px-2 py-1 rounded border border-border-main bg-bg-editor hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      «
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeContactPage <= 1}
+                      onClick={() => setContactPage(safeContactPage - 1)}
+                      className="px-2.5 py-1 rounded border border-border-main bg-bg-editor hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      Prev
+                    </button>
+                    <span className="px-2 font-semibold text-text-main">
+                      Hal {safeContactPage} / {totalContactPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeContactPage >= totalContactPages}
+                      onClick={() => setContactPage(safeContactPage + 1)}
+                      className="px-2.5 py-1 rounded border border-border-main bg-bg-editor hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      Next
+                    </button>
+                    <button
+                      type="button"
+                      disabled={safeContactPage >= totalContactPages}
+                      onClick={() => setContactPage(totalContactPages)}
+                      className="px-2 py-1 rounded border border-border-main bg-bg-editor hover:bg-bg-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      »
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
           );
