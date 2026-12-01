@@ -545,7 +545,7 @@ export const DarkoConsolidationView: React.FC = () => {
           </div>
           <div>
             <h1 className="text-base font-bold tracking-tight flex items-center gap-2">
-              Darko Consolidation
+              Consolidation
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-500 border border-indigo-500/25">
                 sch_konsol
               </span>

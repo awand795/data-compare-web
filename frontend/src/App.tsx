@@ -118,7 +118,7 @@ function App() {
     { id: 'api_scheduler' as const, label: 'API Scheduler', icon: Globe, desc: 'Automate HTTP API requests & ingest JSON into ClickHouse/PostgreSQL' },
     { id: 'webhooks' as const, label: 'Webhooks', icon: Webhook, desc: 'Inbound Webhook receiver & JSON ingestion for Ginee, e-commerce, and external events' },
     { id: 'telegram_bot' as const, label: 'Bot Telegram', icon: Send, desc: 'Broadcast & jadwalkan pesan Telegram dinamis dari SQL' },
-    { id: 'darko_consolidation' as const, label: 'Darko Consolidation', icon: Layers, desc: 'Konsolidasi & monitoring master data pelanggan antar ERP' },
+    { id: 'darko_consolidation' as const, label: 'Consolidation', icon: Layers, desc: 'Konsolidasi & monitoring master data pelanggan antar ERP' },
   ];
 
   if (!isAuthenticated) {
