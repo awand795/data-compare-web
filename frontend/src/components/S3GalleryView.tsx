@@ -700,7 +700,7 @@ export const S3GalleryView: React.FC = () => {
 
   const handleConfirmDelete = async () => {
     if (!selectedProfileId || !selectedBucket || selectedKeys.size === 0) return;
-    if (deleteConfirmText.trim() !== 'confirm') return;
+    if (deleteConfirmText.trim() !== 'Confirm') return;
     setDeleting(true);
     try {
       const keysToDelete = Array.from(selectedKeys);
@@ -1934,7 +1934,7 @@ export const S3GalleryView: React.FC = () => {
               <label className="block text-xs text-text-muted mb-1.5">
                 Ketik{' '}
                 <code className="px-1.5 py-0.5 rounded bg-red-500/10 text-red-500 font-bold">
-                  confirm
+                  Confirm
                 </code>{' '}
                 untuk melanjutkan penghapusan:
               </label>
@@ -1942,7 +1942,7 @@ export const S3GalleryView: React.FC = () => {
                 type="text"
                 value={deleteConfirmText}
                 onChange={(e) => setDeleteConfirmText(e.target.value)}
-                placeholder="confirm"
+                placeholder="Confirm"
                 autoFocus
                 className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs font-mono text-text-main focus:outline-none focus:border-red-500"
               />
@@ -1963,7 +1963,7 @@ export const S3GalleryView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleConfirmDelete}
-                disabled={deleting || deleteConfirmText.trim() !== 'confirm'}
+                disabled={deleting || deleteConfirmText.trim() !== 'Confirm'}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
