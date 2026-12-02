@@ -16,8 +16,9 @@ import { SystemMonitoringView } from './components/SystemMonitoringView';
 import { WebhooksView } from './components/WebhooksView';
 import { TelegramBotView } from './components/TelegramBotView';
 import { DarkoConsolidationView } from './components/DarkoConsolidationView';
+import { S3GalleryView } from './components/S3GalleryView';
 import { Panel, Group, Separator } from 'react-resizable-panels';
-import { DatabaseZap, GitCompareArrows, Table2, Settings, HelpCircle, Sun, Moon, FileSpreadsheet, CalendarClock, Code2, Database, Webhook, Globe, Activity, Code, Send, Layers } from 'lucide-react';
+import { DatabaseZap, GitCompareArrows, Table2, Settings, HelpCircle, Sun, Moon, FileSpreadsheet, CalendarClock, Code2, Database, Webhook, Globe, Activity, Code, Send, Layers, PanelLeftClose, PanelLeftOpen, Images } from 'lucide-react';
 import { SettingsModal } from './components/SettingsModal';
 import { HelpModal } from './components/HelpModal';
 import { AlertModal } from './components/AlertModal';
@@ -46,6 +47,14 @@ function App() {
   } = useAppStore();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isExplorerOpen, setIsExplorerOpen] = useState<boolean>(() => localStorage.getItem('darkosync_explorer_open') !== 'false');
+  const toggleExplorer = () => {
+    setIsExplorerOpen(prev => {
+      const next = !prev;
+      localStorage.setItem('darkosync_explorer_open', String(next));
+      return next;
+    });
+  };
   const [isAuthenticated, setIsAuthenticated] = useState(() => sessionStorage.getItem('darkosync_auth') === 'true');
 
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
@@ -107,18 +116,19 @@ function App() {
   }, [theme]);
 
   const modes = [
-    { id: 'data' as const, label: 'Data Compare', icon: GitCompareArrows, desc: 'Compare row data between databases' },
-    { id: 'schema' as const, label: 'Schema Compare', icon: Table2, desc: 'Compare table structures' },
-    { id: 'query' as const, label: 'Query Workspace', icon: Code2, desc: 'Run custom SQL queries and compare results' },
-    { id: 'file_upload' as const, label: 'Upload File', icon: FileSpreadsheet, desc: 'Upload Excel & CSV files to database (sch_excel schema)' },
-    { id: 'schedule' as const, label: 'Scheduled Jobs', icon: CalendarClock, desc: 'Automated data comparison tasks' },
-    { id: 'dwh' as const, label: 'Data Warehouse', icon: Database, desc: 'Configure ClickHouse replication via Debezium & Kafka' },
-    { id: 'system_monitor' as const, label: 'Sistem Monitoring', icon: Activity, desc: 'Monitor server CPU, RAM, disk usage & set critical alerts' },
+    { id: 'data' as const, label: 'Data', icon: GitCompareArrows, desc: 'Data Compare: Compare row data between databases' },
+    { id: 'schema' as const, label: 'Schema', icon: Table2, desc: 'Schema Compare: Compare table structures' },
+    { id: 'query' as const, label: 'Query', icon: Code2, desc: 'Query Workspace: Run custom SQL queries and compare results' },
+    { id: 'file_upload' as const, label: 'Upload', icon: FileSpreadsheet, desc: 'Upload File: Upload Excel & CSV files to database (sch_excel schema)' },
+    { id: 'schedule' as const, label: 'Jobs', icon: CalendarClock, desc: 'Scheduled Jobs: Automated data comparison tasks' },
+    { id: 'dwh' as const, label: 'Warehouse', icon: Database, desc: 'Data Warehouse: Configure ClickHouse replication via Debezium & Kafka' },
+    { id: 'system_monitor' as const, label: 'Monitor', icon: Activity, desc: 'Sistem Monitoring: Monitor server CPU, RAM, disk usage & set critical alerts' },
     { id: 'api_builder' as const, label: 'API Builder', icon: Code, desc: 'Build and deploy dynamic APIs from SQL queries' },
-    { id: 'api_scheduler' as const, label: 'API Scheduler', icon: Globe, desc: 'Automate HTTP API requests & ingest JSON into ClickHouse/PostgreSQL' },
+    { id: 'api_scheduler' as const, label: 'Scheduler', icon: Globe, desc: 'API Scheduler: Automate HTTP API requests & ingest JSON into ClickHouse/PostgreSQL' },
     { id: 'webhooks' as const, label: 'Webhooks', icon: Webhook, desc: 'Inbound Webhook receiver & JSON ingestion for Ginee, e-commerce, and external events' },
-    { id: 'telegram_bot' as const, label: 'Bot Telegram', icon: Send, desc: 'Broadcast & jadwalkan pesan Telegram dinamis dari SQL' },
+    { id: 'telegram_bot' as const, label: 'Telegram', icon: Send, desc: 'Bot Telegram: Broadcast & jadwalkan pesan Telegram dinamis dari SQL' },
     { id: 'darko_consolidation' as const, label: 'Consolidation', icon: Layers, desc: 'Konsolidasi & monitoring master data pelanggan antar ERP' },
+    { id: 's3_gallery' as const, label: 'S3 Gallery', icon: Images, desc: 'Galeri gambar Amazon S3: Browse bucket, folder, filter per bulan & hapus foto' },
   ];
 
   if (!isAuthenticated) {
@@ -135,9 +145,9 @@ function App() {
       `grid-${gridDensity}`
     )}>
       {/* Top Header Bar */}
-      <header className="bg-bg-panel border-b border-border-main flex items-center justify-between px-2 md:px-4 h-14 shrink-0 relative z-10">
-        <div className="flex items-center gap-2 md:gap-3 min-w-0">
-          <div className="flex items-center gap-2 md:gap-2.5 shrink-0">
+      <header className="bg-bg-panel border-b border-border-main flex items-center justify-between gap-2 px-2 md:px-3 h-13 shrink-0 relative z-10">
+        <div className="flex items-center gap-1.5 md:gap-2 min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
             {/* Mobile Menu Button */}
             <button 
               className="md:hidden p-1.5 text-text-muted hover:text-text-main hover:bg-bg-hover rounded transition-colors"
@@ -147,32 +157,40 @@ function App() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <div className="w-7 h-7 md:w-8 md:h-8 rounded-lg bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/20 hidden md:flex">
-              <DatabaseZap className="w-4 h-4 md:w-5 md:h-5 text-white" />
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/20 hidden md:flex">
+              <DatabaseZap className="w-4 h-4 text-white" />
             </div>
-            <h1 className="text-sm md:text-base font-bold tracking-wide bg-gradient-to-r from-blue-400 to-cyan-300 bg-clip-text text-transparent truncate hidden sm:block">
+            <h1 className="text-xs lg:text-sm xl:text-base font-bold tracking-wide bg-gradient-to-r from-blue-400 to-cyan-300 bg-clip-text text-transparent truncate hidden sm:block">
               Darkosync Studio
             </h1>
+            <button
+              type="button"
+              onClick={toggleExplorer}
+              title={isExplorerOpen ? 'Sembunyikan Explorer' : 'Tampilkan Explorer'}
+              className="hidden md:flex items-center justify-center p-1.5 rounded-lg text-text-muted hover:text-text-main hover:bg-bg-editor border border-transparent hover:border-border-main transition-colors cursor-pointer"
+            >
+              {isExplorerOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4 text-blue-500" />}
+            </button>
           </div>
           
-          <div className="h-6 w-px bg-border-main mx-1 shrink-0 hidden sm:block" />
+          <div className="h-5 w-px bg-border-main mx-0.5 shrink-0 hidden sm:block" />
           
-          {/* Mode tabs */}
-          <nav className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar">
+          {/* Mode tabs: scrollable on mobile/tablet, evenly distributed on desktop */}
+          <nav className="flex items-center gap-0.5 lg:gap-1 min-w-0 flex-1 overflow-x-auto lg:overflow-visible lg:justify-evenly no-scrollbar">
             {modes.map(m => (
               <button
                 key={m.id}
                 onClick={() => setAppMode(m.id)}
                 title={m.desc}
                 className={clsx(
-                  "flex items-center gap-1.5 px-2 md:px-3.5 py-2 text-[12px] md:text-[13px] font-medium transition-all shrink-0 whitespace-nowrap border-b-2",
+                  "flex flex-col items-center justify-center px-2 lg:px-1.5 xl:px-2.5 py-1.5 transition-all shrink-0 whitespace-nowrap border-b-2 cursor-pointer rounded-t",
                   appMode === m.id
-                    ? "border-blue-500 text-blue-500 dark:text-blue-400 bg-transparent"
-                    : "border-transparent text-text-muted hover:text-text-main hover:border-text-muted/30"
+                    ? "border-blue-500 text-blue-500 dark:text-blue-400 bg-blue-500/5 font-semibold"
+                    : "border-transparent text-text-muted hover:text-text-main hover:bg-bg-editor/50"
                 )}
               >
-                <m.icon className="w-3.5 h-3.5 md:w-4 md:h-4" />
-                {m.label}
+                <m.icon className="w-3.5 h-3.5 xl:w-4 xl:h-4 shrink-0" />
+                <span className="text-[9px] sm:text-[10px] xl:text-[11px] leading-none mt-1">{m.label}</span>
               </button>
             ))}
           </nav>
@@ -289,20 +307,28 @@ function App() {
                 <DarkoConsolidationView />
               </div>
             )}
+            {appMode === 's3_gallery' && (
+              <div className="h-full flex flex-col overflow-hidden">
+                <S3GalleryView />
+              </div>
+            )}
           </div>
         ) : (
           <Group orientation="horizontal">
-            {/* Left Sidebar - Explorer */}
-            <Panel defaultSize="18%" minSize="12%" maxSize="30%">
-              <div className="h-full bg-bg-panel border-r border-border-main flex flex-col">
-                <DatabaseExplorer />
-              </div>
-            </Panel>
-            
-            <Separator className="w-1 transition-all hover:bg-blue-500/50" />
+            {/* Left Sidebar - Explorer (Collapsible, hidden in S3 Gallery) */}
+            {isExplorerOpen && appMode !== 's3_gallery' && (
+              <>
+                <Panel id="explorer-panel" defaultSize="18%" minSize="12%" maxSize="30%">
+                  <div className="h-full bg-bg-panel border-r border-border-main flex flex-col">
+                    <DatabaseExplorer />
+                  </div>
+                </Panel>
+                <Separator className="w-1 transition-all hover:bg-blue-500/50" />
+              </>
+            )}
             
             {/* Central Workspace */}
-            <Panel defaultSize="82%">
+            <Panel id="workspace-panel" defaultSize={isExplorerOpen && appMode !== 's3_gallery' ? "82%" : "100%"}>
               <div className="h-full flex flex-col overflow-hidden">
                 <div className={clsx("h-full flex flex-col overflow-hidden", appMode !== 'data' && "hidden")}>
                   <DataCompareView />
@@ -359,6 +385,11 @@ function App() {
                 {appMode === 'darko_consolidation' && (
                   <div className="h-full flex flex-col overflow-hidden">
                     <DarkoConsolidationView />
+                  </div>
+                )}
+                {appMode === 's3_gallery' && (
+                  <div className="h-full flex flex-col overflow-hidden">
+                    <S3GalleryView />
                   </div>
                 )}
               </div>

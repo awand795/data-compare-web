@@ -1,0 +1,2062 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Images,
+  Plus,
+  Pencil,
+  Trash2,
+  Folder,
+  FolderOpen,
+  ChevronRight,
+  RefreshCw,
+  Upload,
+  CheckSquare,
+  Square,
+  Calendar,
+  Search,
+  X,
+  ChevronLeft,
+  ChevronDown,
+  ExternalLink,
+  PlugZap,
+  Eye,
+  EyeOff,
+  Loader2,
+  Database,
+  AlertTriangle,
+  PanelLeftClose,
+  PanelLeftOpen,
+  HardDrive,
+  ArrowUpLeft,
+} from 'lucide-react';
+import clsx from 'clsx';
+import { useAppStore } from '../store/useAppStore';
+
+interface S3Profile {
+  id: string;
+  name: string;
+  accessKey: string;
+  secretKey: string;
+  region: string;
+  endpointUrl?: string | null;
+  hasSecret?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+interface S3BucketInfo {
+  name: string;
+  creationDate?: string | null;
+  isManual?: boolean;
+}
+
+interface S3FolderInfo {
+  name: string;
+  prefix: string;
+}
+
+interface S3GalleryItem {
+  key: string;
+  fileName: string;
+  size: number;
+  lastModified: string;
+  dateKey: string;
+  url: string;
+}
+
+interface S3ObjectsResponse {
+  bucket: string;
+  prefix: string;
+  month: string;
+  region: string;
+  folders: S3FolderInfo[];
+  items: S3GalleryItem[];
+  isTruncated: boolean;
+  nextContinuationToken?: string | null;
+}
+
+const COMMON_REGIONS = [
+  { value: 'ap-southeast-1', label: 'ap-southeast-1 (Singapore)' },
+  { value: 'ap-southeast-3', label: 'ap-southeast-3 (Jakarta)' },
+  { value: 'us-east-1', label: 'us-east-1 (N. Virginia)' },
+  { value: 'us-west-2', label: 'us-west-2 (Oregon)' },
+  { value: 'ap-northeast-1', label: 'ap-northeast-1 (Tokyo)' },
+  { value: 'eu-west-1', label: 'eu-west-1 (Ireland)' },
+  { value: 'eu-central-1', label: 'eu-central-1 (Frankfurt)' },
+];
+
+const MONTH_SHORT_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const MONTH_FULL_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+const formatMonthLabel = (yyyyMm: string): string => {
+  if (!yyyyMm) return 'Semua Bulan';
+  const [yStr, mStr] = yyyyMm.split('-');
+  const m = Number(mStr);
+  if (!yStr || isNaN(m) || m < 1 || m > 12) return yyyyMm;
+  return `${MONTH_FULL_ID[m - 1]} ${yStr}`;
+};
+
+const getCurrentMonthYYYYMM = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+};
+
+const formatBytes = (bytes: number): string => {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const idx = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const val = bytes / Math.pow(1024, idx);
+  return `${val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+};
+
+const formatDateHeading = (dateKey: string): string => {
+  if (!dateKey || dateKey === 'unknown') return 'Tanggal Tidak Diketahui';
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return dateKey;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return d.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+};
+
+const formatDateTime = (iso: string): string => {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
+
+const parseCsvRow = (line: string): string[] => {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current.trim());
+  return result;
+};
+
+const parseAwsAccessKeysCsv = (text: string): { accessKey?: string; secretKey?: string } | null => {
+  const cleaned = text.replace(/^\uFEFF/, '').trim();
+  const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return null;
+
+  if (lines.length >= 2) {
+    const headers = parseCsvRow(lines[0]).map((h) => h.toLowerCase().replace(/\s+/g, ''));
+    const values = parseCsvRow(lines[1]);
+
+    const accessIdx = headers.findIndex((h) => h.includes('accesskey'));
+    const secretIdx = headers.findIndex((h) => h.includes('secret'));
+
+    if (accessIdx !== -1 && secretIdx !== -1 && values[accessIdx] && values[secretIdx]) {
+      return { accessKey: values[accessIdx], secretKey: values[secretIdx] };
+    }
+    if (values.length >= 2 && values[0].startsWith('AKIA')) {
+      return { accessKey: values[0], secretKey: values[1] };
+    }
+  }
+
+  const firstRow = parseCsvRow(lines[0]);
+  if (firstRow.length >= 2 && firstRow[0].startsWith('AKIA')) {
+    return { accessKey: firstRow[0], secretKey: firstRow[1] };
+  }
+  return null;
+};
+
+const getSavedBucketsForProfile = (profileId: string): string[] => {
+  if (!profileId) return [];
+  try {
+    const raw = localStorage.getItem(`s3_saved_buckets_${profileId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === 'string' && x.trim());
+    }
+    const legacy = localStorage.getItem(`s3_manual_bucket_${profileId}`);
+    if (legacy && legacy.trim()) return [legacy.trim()];
+  } catch {
+    // ignore
+  }
+  return [];
+};
+
+const saveBucketsForProfile = (profileId: string, list: string[]) => {
+  if (!profileId) return;
+  try {
+    localStorage.setItem(`s3_saved_buckets_${profileId}`, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+};
+
+export const S3GalleryView: React.FC = () => {
+  const addToast = useAppStore((s) => s.addToast);
+
+  // Sidebar layout
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  // Profiles
+  const [profiles, setProfiles] = useState<S3Profile[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState<string>('');
+  const [loadingProfiles, setLoadingProfiles] = useState(false);
+
+  // Profile Modal
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formAccessKey, setFormAccessKey] = useState('');
+  const [formSecretKey, setFormSecretKey] = useState('');
+  const [formRegion, setFormRegion] = useState('ap-southeast-1');
+  const [isCustomRegion, setIsCustomRegion] = useState(false);
+  const [isRegionDropdownOpen, setIsRegionDropdownOpen] = useState(false);
+  const [formEndpointUrl, setFormEndpointUrl] = useState('');
+  const [showSecret, setShowSecret] = useState(false);
+  const [testingConn, setTestingConn] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Buckets & Objects
+  const [awsBuckets, setAwsBuckets] = useState<S3BucketInfo[]>([]);
+  const [manualBuckets, setManualBuckets] = useState<string[]>([]);
+  const [isAddBucketOpen, setIsAddBucketOpen] = useState(false);
+  const [newBucketInput, setNewBucketInput] = useState('');
+  const [listBucketsRestricted, setListBucketsRestricted] = useState(false);
+  const [loadingBuckets, setLoadingBuckets] = useState(false);
+  const [selectedBucket, setSelectedBucket] = useState<string>('');
+  const [prefix, setPrefix] = useState<string>('');
+  const [showAllAtRoot, setShowAllAtRoot] = useState<boolean>(false);
+  const [month, setMonth] = useState<string>(getCurrentMonthYYYYMM());
+  const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
+  const [pickerYear, setPickerYear] = useState<number>(() => new Date().getFullYear());
+  const [pickerViewMode, setPickerViewMode] = useState<'months' | 'years'>('months');
+  const monthPickerRef = useRef<HTMLDivElement | null>(null);
+  const [searchQuery, setSearchQuery] = useState<string>('');
+
+  const [folders, setFolders] = useState<S3FolderInfo[]>([]);
+  const [items, setItems] = useState<S3GalleryItem[]>([]);
+  const [isTruncated, setIsTruncated] = useState(false);
+  const [nextToken, setNextToken] = useState<string | null>(null);
+  const [loadingObjects, setLoadingObjects] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [bucketRegion, setBucketRegion] = useState<string>('');
+
+  // Selection & Delete
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  // Lightbox
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  const selectedProfile = useMemo(
+    () => profiles.find((p) => p.id === selectedProfileId) || null,
+    [profiles, selectedProfileId]
+  );
+
+  const combinedBuckets: S3BucketInfo[] = useMemo(() => {
+    const map = new Map<string, S3BucketInfo>();
+    for (const b of awsBuckets) {
+      map.set(b.name, b);
+    }
+    for (const name of manualBuckets) {
+      if (!map.has(name)) {
+        map.set(name, { name, isManual: true });
+      }
+    }
+    return Array.from(map.values());
+  }, [awsBuckets, manualBuckets]);
+
+  const loadProfiles = async (preferSelectId?: string) => {
+    setLoadingProfiles(true);
+    try {
+      const res = await fetch('/api/s3/profiles');
+      if (!res.ok) throw new Error(await res.text());
+      const data: S3Profile[] = await res.json();
+      setProfiles(data);
+      if (preferSelectId && data.some((p) => p.id === preferSelectId)) {
+        setSelectedProfileId(preferSelectId);
+      } else if (data.length > 0 && !data.some((p) => p.id === selectedProfileId)) {
+        setSelectedProfileId(data[0].id);
+      } else if (data.length === 0) {
+        setSelectedProfileId('');
+      }
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal memuat profile S3', message: err.message });
+    } finally {
+      setLoadingProfiles(false);
+    }
+  };
+
+  useEffect(() => {
+    loadProfiles();
+  }, []);
+
+  // Load buckets when profile changes
+  useEffect(() => {
+    if (!selectedProfileId) {
+      setAwsBuckets([]);
+      setManualBuckets([]);
+      setSelectedBucket('');
+      setPrefix('');
+      setFolders([]);
+      setItems([]);
+      setSelectedKeys(new Set());
+      setListBucketsRestricted(false);
+      return;
+    }
+
+    const saved = getSavedBucketsForProfile(selectedProfileId);
+    setManualBuckets(saved);
+    setListBucketsRestricted(false);
+
+    let cancelled = false;
+    const fetchBuckets = async () => {
+      setLoadingBuckets(true);
+      setAwsBuckets([]);
+      setSelectedBucket('');
+      setPrefix('');
+      setFolders([]);
+      setItems([]);
+      setSelectedKeys(new Set());
+      try {
+        const res = await fetch(`/api/s3/buckets?profileId=${encodeURIComponent(selectedProfileId)}`);
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error || `HTTP ${res.status}`);
+        }
+        const data: S3BucketInfo[] = await res.json();
+        if (!cancelled) {
+          setAwsBuckets(data);
+        }
+      } catch {
+        if (!cancelled) {
+          setListBucketsRestricted(true);
+        }
+      } finally {
+        if (!cancelled) setLoadingBuckets(false);
+      }
+    };
+
+    fetchBuckets();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProfileId]);
+
+  const handleAddManualBucket = (bucketNameRaw: string) => {
+    const bName = bucketNameRaw.trim();
+    if (!bName || !selectedProfileId) return;
+    if (!manualBuckets.includes(bName)) {
+      const next = [...manualBuckets, bName];
+      setManualBuckets(next);
+      saveBucketsForProfile(selectedProfileId, next);
+    }
+    setSelectedBucket(bName);
+    setPrefix('');
+    setNewBucketInput('');
+    setIsAddBucketOpen(false);
+  };
+
+  const handleRemoveManualBucket = (bucketName: string) => {
+    if (!selectedProfileId) return;
+    const next = manualBuckets.filter((b) => b !== bucketName);
+    setManualBuckets(next);
+    saveBucketsForProfile(selectedProfileId, next);
+    if (selectedBucket === bucketName) {
+      const fallback = awsBuckets[0]?.name || next[0] || '';
+      setSelectedBucket(fallback);
+      setPrefix('');
+    }
+  };
+
+  const fetchObjects = async (append = false, token?: string | null) => {
+    if (!selectedProfileId || !selectedBucket) return;
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoadingObjects(true);
+      setSelectedKeys(new Set());
+    }
+
+    try {
+      const effectiveIncludeSubfolders = prefix !== '' || showAllAtRoot;
+      const params = new URLSearchParams({
+        profileId: selectedProfileId,
+        bucket: selectedBucket,
+        prefix,
+        month,
+        includeSubfolders: String(effectiveIncludeSubfolders),
+        maxKeys: '200',
+      });
+      if (append && token) {
+        params.set('continuationToken', token);
+      }
+
+      const res = await fetch(`/api/s3/objects?${params.toString()}`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `HTTP ${res.status}`);
+      }
+      const data: S3ObjectsResponse = await res.json();
+      setBucketRegion(data.region || '');
+
+      if (append) {
+        setItems((prev) => {
+          const existing = new Set(prev.map((i) => i.key));
+          const merged = [...prev];
+          for (const it of data.items) {
+            if (!existing.has(it.key)) merged.push(it);
+          }
+          return merged;
+        });
+      } else {
+        setFolders(data.folders || []);
+        setItems(data.items || []);
+      }
+      setIsTruncated(Boolean(data.isTruncated));
+      setNextToken(data.nextContinuationToken || null);
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal memuat galeri S3', message: err.message });
+    } finally {
+      setLoadingObjects(false);
+      setLoadingMore(false);
+    }
+  };
+
+  useEffect(() => {
+    if (selectedProfileId && selectedBucket) {
+      fetchObjects(false, null);
+    } else {
+      setFolders([]);
+      setItems([]);
+      setIsTruncated(false);
+      setNextToken(null);
+      setBucketRegion('');
+    }
+  }, [selectedProfileId, selectedBucket, prefix, month, showAllAtRoot]);
+
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = q
+      ? items.filter(
+          (item) =>
+            item.fileName.toLowerCase().includes(q) ||
+            item.key.toLowerCase().includes(q) ||
+            item.dateKey.includes(q)
+        )
+      : items;
+    return [...list].sort((a, b) => {
+      const tA = a.lastModified ? new Date(a.lastModified).getTime() : 0;
+      const tB = b.lastModified ? new Date(b.lastModified).getTime() : 0;
+      return tB - tA;
+    });
+  }, [items, searchQuery]);
+
+  const groupedByDate = useMemo(() => {
+    const map = new Map<string, S3GalleryItem[]>();
+    for (const item of filteredItems) {
+      const dk = item.dateKey || 'unknown';
+      if (!map.has(dk)) map.set(dk, []);
+      map.get(dk)!.push(item);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
+  }, [filteredItems]);
+
+  const breadcrumbs = useMemo(() => {
+    if (!prefix) return [];
+    const parts = prefix.split('/').filter(Boolean);
+    return parts.map((part, idx) => ({
+      label: part,
+      prefix: parts.slice(0, idx + 1).join('/') + '/',
+    }));
+  }, [prefix]);
+
+  const parentPrefix = useMemo(() => {
+    if (!prefix) return '';
+    const parts = prefix.split('/').filter(Boolean);
+    if (parts.length <= 1) return '';
+    return parts.slice(0, -1).join('/') + '/';
+  }, [prefix]);
+
+  // Profile modal handlers
+  const openAddProfileModal = () => {
+    setEditingProfileId(null);
+    setFormName('');
+    setFormAccessKey('');
+    setFormSecretKey('');
+    setFormRegion('ap-southeast-1');
+    setIsCustomRegion(false);
+    setIsRegionDropdownOpen(false);
+    setFormEndpointUrl('');
+    setShowSecret(false);
+    setTestResult(null);
+    setIsProfileModalOpen(true);
+  };
+
+  const openEditProfileModal = () => {
+    if (!selectedProfile) return;
+    setEditingProfileId(selectedProfile.id);
+    setFormName(selectedProfile.name);
+    setFormAccessKey(selectedProfile.accessKey);
+    setFormSecretKey(selectedProfile.secretKey || '********');
+    const reg = selectedProfile.region || 'ap-southeast-1';
+    setFormRegion(reg);
+    setIsCustomRegion(!COMMON_REGIONS.some((r) => r.value === reg));
+    setIsRegionDropdownOpen(false);
+    setFormEndpointUrl(selectedProfile.endpointUrl || '');
+    setShowSecret(false);
+    setTestResult(null);
+    setIsProfileModalOpen(true);
+  };
+
+  const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = parseAwsAccessKeysCsv(text);
+      if (!parsed || !parsed.accessKey || !parsed.secretKey) {
+        addToast({
+          type: 'error',
+          title: 'CSV tidak valid',
+          message: 'Pastikan file CSV memiliki kolom Access key ID dan Secret access key.',
+        });
+        return;
+      }
+      setFormAccessKey(parsed.accessKey);
+      setFormSecretKey(parsed.secretKey);
+      if (!formName.trim()) {
+        const baseName = file.name.replace(/\.csv$/i, '').replace(/_accessKeys$/i, '');
+        setFormName(baseName || 'AWS S3 Profile');
+      }
+      setTestResult(null);
+      addToast({
+        type: 'success',
+        title: 'CSV berhasil dibaca',
+        message: `Access Key ${parsed.accessKey.slice(0, 8)}... terisi.`,
+      });
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal membaca CSV', message: err.message });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTestingConn(true);
+    setTestResult(null);
+    try {
+      const res = await fetch('/api/s3/profiles/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingProfileId,
+          name: formName,
+          accessKey: formAccessKey.trim(),
+          secretKey: formSecretKey.trim(),
+          region: formRegion.trim() || 'ap-southeast-1',
+          endpointUrl: formEndpointUrl.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setTestResult({ ok: false, message: data.error || 'Koneksi gagal' });
+      } else {
+        setTestResult({
+          ok: true,
+          message: `Terhubung! Ditemukan ${data.bucketCount ?? 0} bucket.`,
+        });
+      }
+    } catch (err: any) {
+      setTestResult({ ok: false, message: err.message });
+    } finally {
+      setTestingConn(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formName.trim() || !formAccessKey.trim()) {
+      addToast({ type: 'warning', title: 'Lengkapi form', message: 'Nama profile dan Access Key wajib diisi.' });
+      return;
+    }
+    if (!editingProfileId && (!formSecretKey.trim() || formSecretKey.trim() === '********')) {
+      addToast({ type: 'warning', title: 'Secret Key kosong', message: 'Isi Secret Access Key atau upload file CSV.' });
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const url = editingProfileId ? `/api/s3/profiles/${editingProfileId}` : '/api/s3/profiles';
+      const method = editingProfileId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: formName.trim(),
+          accessKey: formAccessKey.trim(),
+          secretKey: formSecretKey.trim(),
+          region: formRegion.trim() || 'ap-southeast-1',
+          endpointUrl: formEndpointUrl.trim() || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      addToast({
+        type: 'success',
+        title: editingProfileId ? 'Profile diperbarui' : 'Profile S3 ditambahkan',
+        message: data.name,
+      });
+      setIsProfileModalOpen(false);
+      await loadProfiles(data.id);
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal menyimpan profile', message: err.message });
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleDeleteProfile = async () => {
+    if (!selectedProfile) return;
+    if (!window.confirm(`Hapus profile S3 "${selectedProfile.name}"?`)) return;
+    try {
+      const res = await fetch(`/api/s3/profiles/${selectedProfile.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await res.text());
+      addToast({ type: 'success', title: 'Profile dihapus', message: selectedProfile.name });
+      await loadProfiles();
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal menghapus profile', message: err.message });
+    }
+  };
+
+  // Selection helpers
+  const toggleSelectKey = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleSelectDateGroup = (groupItems: S3GalleryItem[]) => {
+    const allSelected = groupItems.every((it) => selectedKeys.has(it.key));
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      for (const it of groupItems) {
+        if (allSelected) next.delete(it.key);
+        else next.add(it.key);
+      }
+      return next;
+    });
+  };
+
+  const selectAllVisible = () => {
+    setSelectedKeys(new Set(filteredItems.map((i) => i.key)));
+  };
+
+  const clearSelection = () => {
+    setSelectedKeys(new Set());
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!selectedProfileId || !selectedBucket || selectedKeys.size === 0) return;
+    if (deleteConfirmText.trim() !== 'confirm') return;
+    setDeleting(true);
+    try {
+      const keysToDelete = Array.from(selectedKeys);
+      const res = await fetch('/api/s3/objects/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileId: selectedProfileId,
+          bucket: selectedBucket,
+          keys: keysToDelete,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      const failedKeys = new Set((data.errors || []).map((e: any) => e.key));
+      const deletedSet = new Set(keysToDelete.filter((k) => !failedKeys.has(k)));
+      setItems((prev) => prev.filter((item) => !deletedSet.has(item.key)));
+      setSelectedKeys(new Set());
+      setIsDeleteConfirmOpen(false);
+      setLightboxIndex(null);
+
+      if (data.errors && data.errors.length > 0) {
+        addToast({
+          type: 'warning',
+          title: `${data.deletedCount} foto dihapus, ${data.errors.length} gagal`,
+          message: data.errors[0]?.message,
+        });
+      } else {
+        addToast({
+          type: 'success',
+          title: `${data.deletedCount} foto berhasil dihapus`,
+          message: `Dari bucket ${selectedBucket}`,
+        });
+      }
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal menghapus foto', message: err.message });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const activeLightboxItem = lightboxIndex !== null ? filteredItems[lightboxIndex] : null;
+
+  useEffect(() => {
+    if (!isMonthPickerOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (monthPickerRef.current && !monthPickerRef.current.contains(e.target as Node)) {
+        setIsMonthPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [isMonthPickerOpen]);
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxIndex(null);
+      else if (e.key === 'ArrowRight') {
+        setLightboxIndex((idx) => (idx !== null && idx < filteredItems.length - 1 ? idx + 1 : idx));
+      } else if (e.key === 'ArrowLeft') {
+        setLightboxIndex((idx) => (idx !== null && idx > 0 ? idx - 1 : idx));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxIndex, filteredItems.length]);
+
+  return (
+    <div className="h-full flex bg-bg-main text-text-main overflow-hidden">
+      {/* Left S3 Sidebar */}
+      {sidebarOpen && (
+        <aside className="w-64 lg:w-72 shrink-0 bg-bg-panel border-r border-border-main flex flex-col overflow-hidden">
+          {/* Sidebar Header */}
+          <div className="h-12 px-3.5 border-b border-border-main flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2">
+              <div className="w-6 h-6 rounded-md bg-gradient-to-br from-amber-500 to-orange-600 flex items-center justify-center text-white shadow-xs">
+                <Images className="w-3.5 h-3.5" />
+              </div>
+              <span className="text-xs font-bold tracking-wide uppercase text-text-main">
+                S3 Explorer
+              </span>
+            </div>
+            <button
+              onClick={() => setSidebarOpen(false)}
+              title="Sembunyikan S3 Sidebar"
+              className="p-1 rounded-md text-text-muted hover:text-text-main hover:bg-bg-editor transition-colors"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Profile Section */}
+          <div className="p-3 border-b border-border-main space-y-2 shrink-0">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+                Profile Akun
+              </span>
+              <div className="flex items-center gap-0.5">
+                <button
+                  onClick={openAddProfileModal}
+                  title="Tambah Profile S3"
+                  className="p-1 rounded hover:bg-bg-editor text-blue-500 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                {selectedProfile && (
+                  <>
+                    <button
+                      onClick={openEditProfileModal}
+                      title="Edit Profile S3"
+                      className="p-1 rounded hover:bg-bg-editor text-text-muted hover:text-text-main transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={handleDeleteProfile}
+                      title="Hapus Profile S3"
+                      className="p-1 rounded hover:bg-bg-editor text-text-muted hover:text-red-500 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <select
+              value={selectedProfileId}
+              onChange={(e) => setSelectedProfileId(e.target.value)}
+              disabled={loadingProfiles}
+              className="w-full bg-bg-editor border border-border-main rounded-lg px-2.5 py-1.5 text-xs font-medium text-text-main focus:outline-none focus:border-blue-500"
+            >
+              {profiles.length === 0 && <option value="">Belum ada profile</option>}
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id} className="bg-bg-panel text-text-main">
+                  {p.name} ({p.region})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Buckets & Folders Tree */}
+          <div className="flex-1 overflow-y-auto p-3 space-y-4">
+            {/* Buckets List */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+                  Buckets {combinedBuckets.length > 0 ? `(${combinedBuckets.length})` : ''}
+                </span>
+                {selectedProfileId && (
+                  <button
+                    onClick={() => setIsAddBucketOpen((v) => !v)}
+                    title="Tambah Bucket Manual"
+                    className="text-[11px] font-medium text-blue-500 hover:text-blue-400 flex items-center gap-0.5"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Tambah</span>
+                  </button>
+                )}
+              </div>
+
+              {isAddBucketOpen && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleAddManualBucket(newBucketInput);
+                  }}
+                  className="flex items-center gap-1 pt-0.5 pb-1"
+                >
+                  <input
+                    type="text"
+                    value={newBucketInput}
+                    onChange={(e) => setNewBucketInput(e.target.value)}
+                    placeholder="Nama bucket S3..."
+                    autoFocus
+                    className="flex-1 min-w-0 bg-bg-editor border border-border-main rounded-md px-2 py-1 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold"
+                  >
+                    Simpan
+                  </button>
+                </form>
+              )}
+
+              {loadingBuckets ? (
+                <div className="flex items-center gap-2 py-2 text-xs text-text-muted">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" />
+                  <span>Memuat bucket...</span>
+                </div>
+              ) : combinedBuckets.length === 0 ? (
+                <div className="text-[11px] text-text-muted bg-bg-editor/60 border border-dashed border-border-main rounded-lg p-2.5 space-y-1">
+                  <p>
+                    {listBucketsRestricted
+                      ? 'IAM tidak mengizinkan ListAllMyBuckets.'
+                      : 'Belum ada bucket tersimpan.'}
+                  </p>
+                  <p>Klik "+ Tambah" untuk memasukkan nama bucket yang ingin dibuka.</p>
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {combinedBuckets.map((b) => {
+                    const isActive = selectedBucket === b.name;
+                    return (
+                      <div
+                        key={b.name}
+                        className={clsx(
+                          'group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs cursor-pointer transition-colors',
+                          isActive
+                            ? 'bg-blue-500/12 text-blue-500 font-semibold'
+                            : 'text-text-main hover:bg-bg-editor'
+                        )}
+                        onClick={() => {
+                          setSelectedBucket(b.name);
+                          setPrefix('');
+                        }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Database
+                            className={clsx(
+                              'w-3.5 h-3.5 shrink-0',
+                              isActive ? 'text-blue-500' : 'text-amber-500'
+                            )}
+                          />
+                          <span className="truncate">{b.name}</span>
+                        </div>
+                        {b.isManual && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveManualBucket(b.name);
+                            }}
+                            title="Hapus dari daftar"
+                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-bg-panel text-text-muted hover:text-red-500 transition-opacity"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Folders Tree for Active Bucket */}
+            {selectedBucket && (
+              <div className="space-y-1.5 pt-2 border-t border-border-main/60">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+                    Folder
+                  </span>
+                  {prefix && (
+                    <button
+                      onClick={() => setPrefix(parentPrefix)}
+                      className="text-[11px] text-blue-500 hover:text-blue-400 flex items-center gap-0.5"
+                    >
+                      <ArrowUpLeft className="w-3 h-3" />
+                      <span>Naik</span>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  onClick={() => setPrefix('')}
+                  className={clsx(
+                    'w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs transition-colors text-left',
+                    prefix === ''
+                      ? 'bg-amber-500/12 text-amber-500 font-semibold'
+                      : 'text-text-muted hover:text-text-main hover:bg-bg-editor'
+                  )}
+                >
+                  <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">/ (Root)</span>
+                </button>
+
+                {loadingObjects ? (
+                  <div className="flex items-center gap-2 px-2 py-1.5 text-[11px] text-text-muted">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>Memuat folder...</span>
+                  </div>
+                ) : folders.length === 0 ? (
+                  <p className="px-2 py-1 text-[11px] text-text-muted/80">
+                    Tidak ada subfolder di level ini.
+                  </p>
+                ) : (
+                  <div className="space-y-0.5">
+                    {folders.map((folder) => (
+                      <button
+                        key={folder.prefix}
+                        onClick={() => setPrefix(folder.prefix)}
+                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-text-main hover:bg-bg-editor transition-colors text-left"
+                        title={folder.prefix}
+                      >
+                        <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span className="truncate">{folder.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Right Main Gallery Workspace */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Single-row Clean Toolbar */}
+        <div className="h-12 bg-bg-panel border-b border-border-main px-3.5 flex items-center justify-between gap-2 shrink-0">
+          {/* Left: Sidebar toggle + Breadcrumb */}
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            {!sidebarOpen && (
+              <button
+                onClick={() => setSidebarOpen(true)}
+                title="Tampilkan S3 Sidebar"
+                className="p-1.5 rounded-lg border border-border-main bg-bg-editor text-text-muted hover:text-text-main shrink-0"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+            )}
+
+            {selectedBucket ? (
+              <div className="flex items-center gap-1 min-w-0 overflow-x-auto no-scrollbar text-xs">
+                <button
+                  onClick={() => setPrefix('')}
+                  className={clsx(
+                    'px-2 py-1 rounded-md font-semibold flex items-center gap-1.5 shrink-0 transition-colors',
+                    prefix === ''
+                      ? 'bg-blue-500/12 text-blue-500'
+                      : 'text-text-muted hover:text-text-main hover:bg-bg-editor'
+                  )}
+                >
+                  <Database className="w-3.5 h-3.5" />
+                  <span>{selectedBucket}</span>
+                </button>
+                {breadcrumbs.map((bc, idx) => (
+                  <React.Fragment key={bc.prefix}>
+                    <ChevronRight className="w-3.5 h-3.5 text-text-muted shrink-0" />
+                    <button
+                      onClick={() => setPrefix(bc.prefix)}
+                      className={clsx(
+                        'px-2 py-1 rounded-md font-medium shrink-0 transition-colors',
+                        idx === breadcrumbs.length - 1
+                          ? 'bg-blue-500/12 text-blue-500 font-semibold'
+                          : 'text-text-muted hover:text-text-main hover:bg-bg-editor'
+                      )}
+                    >
+                      {bc.label}
+                    </button>
+                  </React.Fragment>
+                ))}
+                {bucketRegion && (
+                  <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-bg-editor text-text-muted border border-border-main shrink-0">
+                    {bucketRegion}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 text-xs text-text-muted">
+                <Images className="w-4 h-4 text-amber-500" />
+                <span className="font-semibold text-text-main">S3 Gallery</span>
+                <span className="hidden sm:inline">— Pilih atau buka bucket untuk mulai</span>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Month Filter + Search + Actions */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Custom Month & Year Picker */}
+            <div ref={monthPickerRef} className="relative flex items-center gap-1 bg-bg-editor border border-border-main rounded-lg px-2 py-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isMonthPickerOpen) {
+                    const y = month ? Number(month.split('-')[0]) : new Date().getFullYear();
+                    setPickerYear(isNaN(y) ? new Date().getFullYear() : y);
+                    setPickerViewMode('months');
+                  }
+                  setIsMonthPickerOpen((v) => !v);
+                }}
+                className="flex items-center gap-1.5 text-xs font-medium text-text-main hover:text-blue-500 transition-colors pr-1"
+              >
+                <Calendar className="w-3.5 h-3.5 text-blue-500 shrink-0" />
+                <span className="whitespace-nowrap">{formatMonthLabel(month)}</span>
+                <ChevronDown className={clsx('w-3.5 h-3.5 text-text-muted transition-transform', isMonthPickerOpen && 'rotate-180')} />
+              </button>
+
+              <div className="h-3.5 w-px bg-border-main mx-0.5 hidden md:block" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMonth(getCurrentMonthYYYYMM());
+                  setIsMonthPickerOpen(false);
+                }}
+                className={clsx(
+                  'text-[11px] px-1.5 py-0.5 rounded transition-colors hidden md:inline-block',
+                  month === getCurrentMonthYYYYMM()
+                    ? 'bg-blue-500/15 text-blue-500 font-semibold'
+                    : 'text-text-muted hover:text-text-main'
+                )}
+              >
+                Bulan Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMonth('');
+                  setIsMonthPickerOpen(false);
+                }}
+                className={clsx(
+                  'text-[11px] px-1.5 py-0.5 rounded transition-colors',
+                  month === ''
+                    ? 'bg-blue-500/15 text-blue-500 font-semibold'
+                    : 'text-text-muted hover:text-text-main'
+                )}
+              >
+                Semua
+              </button>
+
+              {isMonthPickerOpen && (
+                <div className="absolute right-0 top-full mt-2 w-64 bg-bg-panel border border-border-main rounded-xl shadow-2xl p-3 z-50">
+                  {/* Year Header */}
+                  <div className="flex items-center justify-between mb-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setPickerYear((y) => y - (pickerViewMode === 'years' ? 12 : 1))}
+                      className="p-1.5 rounded-lg hover:bg-bg-editor text-text-muted hover:text-text-main transition-colors"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickerViewMode((m) => (m === 'months' ? 'years' : 'months'))}
+                      className="px-3 py-1 rounded-lg hover:bg-bg-editor text-xs font-bold text-text-main transition-colors flex items-center gap-1"
+                    >
+                      {pickerViewMode === 'months' ? (
+                        <span>{pickerYear}</span>
+                      ) : (
+                        <span>{`${Math.floor(pickerYear / 12) * 12} – ${Math.floor(pickerYear / 12) * 12 + 11}`}</span>
+                      )}
+                      <ChevronDown className="w-3 h-3 text-text-muted" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPickerYear((y) => y + (pickerViewMode === 'years' ? 12 : 1))}
+                      className="p-1.5 rounded-lg hover:bg-bg-editor text-text-muted hover:text-text-main transition-colors"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Months or Years Grid */}
+                  {pickerViewMode === 'months' ? (
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {MONTH_SHORT_ID.map((mLabel, idx) => {
+                        const mVal = `${pickerYear}-${String(idx + 1).padStart(2, '0')}`;
+                        const isSelected = month === mVal;
+                        const isCurrent = getCurrentMonthYYYYMM() === mVal;
+                        return (
+                          <button
+                            key={mLabel}
+                            type="button"
+                            onClick={() => {
+                              setMonth(mVal);
+                              setIsMonthPickerOpen(false);
+                            }}
+                            className={clsx(
+                              'py-2 rounded-lg text-xs font-medium transition-colors',
+                              isSelected
+                                ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                                : isCurrent
+                                ? 'bg-blue-500/10 text-blue-500 ring-1 ring-blue-500/40 hover:bg-blue-500/20'
+                                : 'text-text-main hover:bg-bg-editor'
+                            )}
+                          >
+                            {mLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {Array.from({ length: 12 }, (_, i) => Math.floor(pickerYear / 12) * 12 + i).map(
+                        (yr) => {
+                          const isSelectedYear = pickerYear === yr;
+                          const isCurrentYear = new Date().getFullYear() === yr;
+                          return (
+                            <button
+                              key={yr}
+                              type="button"
+                              onClick={() => {
+                                setPickerYear(yr);
+                                setPickerViewMode('months');
+                              }}
+                              className={clsx(
+                                'py-2 rounded-lg text-xs font-medium transition-colors',
+                                isSelectedYear
+                                  ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                                  : isCurrentYear
+                                  ? 'bg-blue-500/10 text-blue-500 ring-1 ring-blue-500/40 hover:bg-blue-500/20'
+                                  : 'text-text-main hover:bg-bg-editor'
+                              )}
+                            >
+                              {yr}
+                            </button>
+                          );
+                        }
+                      )}
+                    </div>
+                  )}
+
+                  {/* Footer */}
+                  <div className="mt-3 pt-2 border-t border-border-main flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMonth('');
+                        setIsMonthPickerOpen(false);
+                      }}
+                      className="text-[11px] font-medium text-text-muted hover:text-text-main px-2 py-1 rounded hover:bg-bg-editor"
+                    >
+                      Semua Bulan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMonth(getCurrentMonthYYYYMM());
+                        setIsMonthPickerOpen(false);
+                      }}
+                      className="text-[11px] font-semibold text-blue-500 hover:text-blue-400 px-2 py-1 rounded hover:bg-blue-500/10"
+                    >
+                      Bulan Ini
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Search */}
+            <div className="relative w-36 sm:w-44 lg:w-52">
+              <Search className="w-3.5 h-3.5 text-text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari foto..."
+                className="w-full bg-bg-editor border border-border-main rounded-lg pl-8 pr-6 py-1 text-xs text-text-main placeholder:text-text-muted focus:outline-none focus:border-blue-500"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {/* Selection Actions */}
+            {selectedBucket && filteredItems.length > 0 && (
+              <>
+                <button
+                  onClick={
+                    selectedKeys.size === filteredItems.length ? clearSelection : selectAllVisible
+                  }
+                  title={selectedKeys.size === filteredItems.length ? 'Batal Pilih Semua' : 'Pilih Semua'}
+                  className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border-main bg-bg-editor hover:border-blue-500/50 text-xs transition-colors"
+                >
+                  {selectedKeys.size === filteredItems.length ? (
+                    <CheckSquare className="w-3.5 h-3.5 text-blue-500" />
+                  ) : (
+                    <Square className="w-3.5 h-3.5 text-text-muted" />
+                  )}
+                  <span className="hidden xl:inline">
+                    {selectedKeys.size === filteredItems.length ? 'Batal' : 'Pilih Semua'}
+                  </span>
+                </button>
+
+                {selectedKeys.size > 0 && (
+                  <button
+                    onClick={() => {
+                      setDeleteConfirmText('');
+                      setIsDeleteConfirmOpen(true);
+                    }}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus ({selectedKeys.size})</span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {/* Refresh */}
+            <button
+              onClick={() => fetchObjects(false, null)}
+              disabled={!selectedProfileId || !selectedBucket || loadingObjects}
+              title="Refresh Galeri"
+              className="p-1.5 rounded-lg bg-bg-editor border border-border-main hover:border-blue-500/50 disabled:opacity-40 transition-colors"
+            >
+              <RefreshCw className={clsx('w-3.5 h-3.5', loadingObjects && 'animate-spin')} />
+            </button>
+          </div>
+        </div>
+
+        {/* Workspace Body */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+          {profiles.length === 0 && !loadingProfiles ? (
+            <div className="h-full flex items-center justify-center">
+              <div className="bg-bg-panel border border-border-main rounded-2xl p-7 max-w-md w-full text-center shadow-sm space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto">
+                  <Images className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold">Belum ada Profile Amazon S3</h3>
+                  <p className="text-xs text-text-muted mt-1">
+                    Tambahkan profile S3 dengan meng-upload file CSV access key dari AWS IAM atau input key secara manual.
+                  </p>
+                </div>
+                <button
+                  onClick={openAddProfileModal}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah Profile S3</span>
+                </button>
+              </div>
+            </div>
+          ) : !selectedBucket ? (
+            <div className="h-full flex items-center justify-center">
+              {loadingBuckets ? (
+                <div className="flex items-center gap-2 text-xs text-text-muted">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+                  <span>Mengambil daftar bucket dari S3...</span>
+                </div>
+              ) : (
+                <div className="bg-bg-panel border border-border-main rounded-2xl p-6 max-w-xl w-full shadow-sm space-y-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                      <Database className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold">
+                        Pilih Bucket S3 — {selectedProfile?.name || 'Profile'}
+                      </h3>
+                      <p className="text-xs text-text-muted">
+                        {listBucketsRestricted
+                          ? 'Akun IAM ini tidak memiliki izin ListAllMyBuckets. Masukkan nama bucket secara manual untuk mulai melihat foto.'
+                          : 'Klik salah satu bucket di bawah ini atau dari sidebar kiri untuk melihat daftar folder.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {listBucketsRestricted && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleAddManualBucket(newBucketInput);
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={newBucketInput}
+                        onChange={(e) => setNewBucketInput(e.target.value)}
+                        placeholder="Masukkan nama bucket..."
+                        className="flex-1 bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                      />
+                      <button
+                        type="submit"
+                        className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                      >
+                        Buka Bucket
+                      </button>
+                    </form>
+                  )}
+
+                  {combinedBuckets.length > 0 ? (
+                    <div className={clsx(listBucketsRestricted && 'pt-2 border-t border-border-main')}>
+                      {listBucketsRestricted && (
+                        <p className="text-[11px] font-semibold text-text-muted mb-2">
+                          Bucket Tersimpan:
+                        </p>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {combinedBuckets.map((b) => (
+                          <button
+                            key={b.name}
+                            onClick={() => {
+                              setShowAllAtRoot(false);
+                              setSelectedBucket(b.name);
+                              setPrefix('');
+                            }}
+                            className="group flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-bg-editor border border-border-main hover:border-amber-500/60 hover:bg-amber-500/5 text-xs font-medium transition-all text-left"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Database className="w-4 h-4 text-amber-500 shrink-0" />
+                              <span className="truncate">{b.name}</span>
+                            </div>
+                            <ChevronRight className="w-3.5 h-3.5 text-text-muted group-hover:text-amber-500 shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : !listBucketsRestricted ? (
+                    <p className="text-xs text-text-muted py-2">
+                      Tidak ada bucket ditemukan pada akun AWS S3 ini.
+                    </p>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : loadingObjects ? (
+            <div className="h-full flex flex-col items-center justify-center py-16 text-text-muted text-xs gap-2">
+              <Loader2 className="w-6 h-6 animate-spin text-blue-500" />
+              <span>Memuat galeri dari bucket {selectedBucket}...</span>
+            </div>
+          ) : (
+            <>
+              {/* Folder Selection View at Root (before picking a folder) or Quick Subfolder Strip */}
+              {prefix === '' && folders.length > 0 && !showAllAtRoot && groupedByDate.length === 0 ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-text-main flex items-center gap-2">
+                        <FolderOpen className="w-4 h-4 text-amber-500" />
+                        <span>Pilih Folder di Bucket {selectedBucket}</span>
+                      </h3>
+                      <p className="text-xs text-text-muted mt-0.5">
+                        Klik salah satu folder untuk melihat foto di dalamnya (termasuk subfolder).
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setShowAllAtRoot(true)}
+                      className="text-xs font-medium px-3 py-1.5 rounded-lg border border-border-main bg-bg-panel hover:border-blue-500 text-text-muted hover:text-text-main transition-colors"
+                    >
+                      Tampilkan Semua Foto di Bucket
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                    {folders.map((folder) => (
+                      <button
+                        key={folder.prefix}
+                        onClick={() => {
+                          setShowAllAtRoot(false);
+                          setPrefix(folder.prefix);
+                        }}
+                        className="group flex items-center gap-3 p-3.5 rounded-xl bg-bg-panel border border-border-main hover:border-amber-500/60 hover:bg-amber-500/5 text-left transition-all shadow-xs"
+                      >
+                        <div className="w-9 h-9 rounded-lg bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                          <Folder className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-text-main truncate">
+                            {folder.name}
+                          </p>
+                          <p className="text-[11px] text-text-muted truncate">{folder.prefix}</p>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-text-muted group-hover:text-amber-500 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {folders.length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[11px] font-semibold text-text-muted uppercase tracking-wider flex items-center gap-1">
+                        <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
+                        Folder:
+                      </span>
+                      {folders.map((folder) => (
+                        <button
+                          key={folder.prefix}
+                          onClick={() => {
+                            setShowAllAtRoot(false);
+                            setPrefix(folder.prefix);
+                          }}
+                          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-bg-panel border border-border-main hover:border-amber-500/60 hover:bg-amber-500/5 text-xs font-medium transition-colors"
+                        >
+                          <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <span className="truncate max-w-[180px]">{folder.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Empty state */}
+                  {groupedByDate.length === 0 ? (
+                <div className="border border-dashed border-border-main rounded-2xl py-16 px-4 text-center bg-bg-panel/40">
+                  <Images className="w-10 h-10 text-text-muted/40 mx-auto mb-3" />
+                  <p className="text-sm font-semibold text-text-main mb-1">
+                    Tidak ada gambar ditemukan
+                  </p>
+                  <p className="text-xs text-text-muted max-w-md mx-auto">
+                    {month
+                      ? `Tidak ada file gambar pada bulan ${month} di lokasi ini. Coba pilih bulan lain atau klik "Semua".`
+                      : 'Tidak ada file gambar di folder ini.'}
+                  </p>
+                </div>
+              ) : (
+                groupedByDate.map(([dateKey, groupItems]) => {
+                  const allGroupSelected = groupItems.every((it) => selectedKeys.has(it.key));
+                  const groupSelectedCount = groupItems.filter((it) => selectedKeys.has(it.key)).length;
+                  return (
+                    <section key={dateKey} className="space-y-3">
+                      {/* Date Group Header */}
+                      <div className="flex items-center justify-between sticky top-0 z-10 bg-bg-main/95 backdrop-blur-sm py-1.5 border-b border-border-main/60">
+                        <div className="flex items-center gap-2">
+                          <Calendar className="w-4 h-4 text-blue-500" />
+                          <h3 className="text-xs sm:text-sm font-bold text-text-main">
+                            {formatDateHeading(dateKey)}
+                          </h3>
+                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-bg-panel border border-border-main text-text-muted">
+                            {groupItems.length} foto
+                          </span>
+                          {groupSelectedCount > 0 && (
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500 font-semibold">
+                              {groupSelectedCount} dipilih
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          onClick={() => toggleSelectDateGroup(groupItems)}
+                          className="text-[11px] font-medium px-2.5 py-1 rounded-md border border-border-main bg-bg-panel hover:border-blue-500/50 text-text-muted hover:text-text-main flex items-center gap-1 transition-colors"
+                        >
+                          {allGroupSelected ? (
+                            <CheckSquare className="w-3.5 h-3.5 text-blue-500" />
+                          ) : (
+                            <Square className="w-3.5 h-3.5" />
+                          )}
+                          <span>{allGroupSelected ? 'Batal tanggal ini' : 'Pilih tanggal ini'}</span>
+                        </button>
+                      </div>
+
+                      {/* Photo Grid */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                        {groupItems.map((item) => {
+                          const isSelected = selectedKeys.has(item.key);
+                          const globalIdx = filteredItems.findIndex((x) => x.key === item.key);
+                          return (
+                            <div
+                              key={item.key}
+                              className={clsx(
+                                'group relative rounded-xl overflow-hidden border bg-bg-panel transition-all shadow-xs',
+                                isSelected
+                                  ? 'border-blue-500 ring-2 ring-blue-500/30'
+                                  : 'border-border-main hover:border-blue-400/60'
+                              )}
+                            >
+                              {/* Checkbox overlay */}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleSelectKey(item.key);
+                                }}
+                                title={isSelected ? 'Batalkan pilihan' : 'Pilih foto ini'}
+                                className={clsx(
+                                  'absolute top-2 left-2 z-10 w-6 h-6 rounded-md flex items-center justify-center transition-all shadow',
+                                  isSelected
+                                    ? 'bg-blue-600 text-white'
+                                    : 'bg-black/50 text-white/90 opacity-85 group-hover:opacity-100 hover:bg-black/70'
+                                )}
+                              >
+                                {isSelected ? (
+                                  <CheckSquare className="w-4 h-4" />
+                                ) : (
+                                  <Square className="w-4 h-4" />
+                                )}
+                              </button>
+
+                              {/* Image Preview */}
+                              <div
+                                onClick={() => setLightboxIndex(globalIdx)}
+                                className="aspect-square bg-bg-editor cursor-pointer overflow-hidden relative"
+                              >
+                                <img
+                                  src={item.url}
+                                  alt={item.fileName}
+                                  loading="lazy"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                />
+                              </div>
+
+                              {/* Metadata footer */}
+                              <div className="p-2 bg-bg-panel">
+                                <p
+                                  className="text-[11px] font-medium text-text-main truncate"
+                                  title={item.key}
+                                >
+                                  {item.fileName}
+                                </p>
+                                <div className="flex items-center justify-between text-[10px] text-text-muted mt-0.5">
+                                  <span>{formatBytes(item.size)}</span>
+                                  <span>
+                                    {item.lastModified
+                                      ? new Date(item.lastModified).toLocaleTimeString('id-ID', {
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                        })
+                                      : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })
+              )}
+
+              {/* Load More Pagination */}
+              {isTruncated && nextToken && (
+                <div className="flex justify-center pt-2 pb-6">
+                  <button
+                    onClick={() => fetchObjects(true, nextToken)}
+                    disabled={loadingMore}
+                    className="flex items-center gap-2 px-5 py-2 rounded-lg bg-bg-panel border border-border-main hover:border-blue-500 text-xs font-semibold transition-colors disabled:opacity-50"
+                  >
+                    {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{loadingMore ? 'Memuat...' : 'Muat Lebih Banyak Foto'}</span>
+                  </button>
+                </div>
+              )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Add / Edit Profile Modal */}
+      {isProfileModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-bg-panel border border-border-main rounded-2xl w-full max-w-lg shadow-2xl overflow-visible">
+            <div className="px-5 py-3.5 border-b border-border-main flex items-center justify-between">
+              <h3 className="text-sm font-bold">
+                {editingProfileId ? 'Edit Profile Amazon S3' : 'Tambah Profile Amazon S3'}
+              </h3>
+              <button
+                onClick={() => setIsProfileModalOpen(false)}
+                className="p-1 rounded hover:bg-bg-editor text-text-muted hover:text-text-main"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="p-5 space-y-4">
+              {/* Upload CSV Box */}
+              <div className="p-3 rounded-xl bg-blue-500/5 border border-dashed border-blue-500/40 flex items-center justify-between gap-3">
+                <div className="text-xs">
+                  <p className="font-semibold text-text-main">Import dari AWS IAM CSV</p>
+                  <p className="text-[11px] text-text-muted">
+                    Upload file <code>*_accessKeys.csv</code> untuk mengisi Access & Secret Key otomatis.
+                  </p>
+                </div>
+                <input
+                  ref={csvInputRef}
+                  type="file"
+                  accept=".csv,.txt"
+                  onChange={handleCsvUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => csvInputRef.current?.click()}
+                  className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload CSV</span>
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-text-muted mb-1">
+                    Nama Profile
+                  </label>
+                  <input
+                    type="text"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="Contoh: AWS Production"
+                    required
+                    className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-text-muted mb-1">
+                    Access Key ID
+                  </label>
+                  <input
+                    type="text"
+                    value={formAccessKey}
+                    onChange={(e) => {
+                      setFormAccessKey(e.target.value);
+                      setTestResult(null);
+                    }}
+                    placeholder="AKIA..."
+                    required
+                    className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs font-mono text-text-main focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-text-muted mb-1">
+                    Secret Access Key
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showSecret ? 'text' : 'password'}
+                      value={formSecretKey}
+                      onChange={(e) => {
+                        setFormSecretKey(e.target.value);
+                        setTestResult(null);
+                      }}
+                      placeholder={
+                        editingProfileId
+                          ? 'Biarkan ******** jika tidak ingin mengubah secret'
+                          : 'Masukkan Secret Access Key'
+                      }
+                      className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 pr-9 text-xs font-mono text-text-main focus:outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowSecret((v) => !v)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-main"
+                    >
+                      {showSecret ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="relative">
+                    <label className="block text-xs font-medium text-text-muted mb-1">
+                      Default Region
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setIsRegionDropdownOpen((v) => !v)}
+                      className="w-full bg-bg-editor border border-border-main hover:border-blue-500/60 rounded-lg px-3 py-2 text-xs text-text-main flex items-center justify-between gap-2 transition-colors text-left"
+                    >
+                      <span className="truncate">
+                        {isCustomRegion
+                          ? 'Custom Region...'
+                          : COMMON_REGIONS.find((r) => r.value === formRegion)?.label ||
+                            formRegion ||
+                            'Pilih region...'}
+                      </span>
+                      <ChevronDown
+                        className={clsx(
+                          'w-3.5 h-3.5 text-text-muted shrink-0 transition-transform',
+                          isRegionDropdownOpen && 'rotate-180'
+                        )}
+                      />
+                    </button>
+
+                    {isRegionDropdownOpen && (
+                      <div className="absolute left-0 right-0 bottom-full mb-1 bg-bg-panel border border-border-main rounded-xl shadow-2xl py-1 z-50 max-h-56 overflow-y-auto">
+                        {COMMON_REGIONS.map((r) => {
+                          const active = !isCustomRegion && formRegion === r.value;
+                          return (
+                            <button
+                              key={r.value}
+                              type="button"
+                              onClick={() => {
+                                setIsCustomRegion(false);
+                                setFormRegion(r.value);
+                                setIsRegionDropdownOpen(false);
+                              }}
+                              className={clsx(
+                                'w-full px-3 py-1.5 text-xs text-left transition-colors',
+                                active
+                                  ? 'bg-blue-600 text-white font-semibold'
+                                  : 'text-text-main hover:bg-bg-editor'
+                              )}
+                            >
+                              {r.label}
+                            </button>
+                          );
+                        })}
+                        <div className="my-1 border-t border-border-main" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCustomRegion(true);
+                            if (COMMON_REGIONS.some((r) => r.value === formRegion)) {
+                              setFormRegion('');
+                            }
+                            setIsRegionDropdownOpen(false);
+                          }}
+                          className={clsx(
+                            'w-full px-3 py-1.5 text-xs text-left transition-colors',
+                            isCustomRegion
+                              ? 'bg-blue-600 text-white font-semibold'
+                              : 'text-blue-500 hover:bg-bg-editor font-medium'
+                          )}
+                        >
+                          Custom Region...
+                        </button>
+                      </div>
+                    )}
+
+                    {isCustomRegion && (
+                      <input
+                        type="text"
+                        value={formRegion}
+                        onChange={(e) => setFormRegion(e.target.value)}
+                        placeholder="Masukkan kode region (mis. ap-south-1)"
+                        autoFocus
+                        className="mt-1.5 w-full bg-bg-editor border border-border-main rounded-lg px-3 py-1.5 text-xs font-mono text-text-main focus:outline-none focus:border-blue-500"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-text-muted mb-1">
+                      Endpoint URL (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={formEndpointUrl}
+                      onChange={(e) => setFormEndpointUrl(e.target.value)}
+                      placeholder="Kosongkan untuk Amazon S3"
+                      className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                    />
+                    <p className="text-[10px] text-text-muted mt-1">
+                      Isi hanya untuk MinIO / R2 / S3-compatible.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {testResult && (
+                <div
+                  className={clsx(
+                    'px-3 py-2 rounded-lg text-xs border',
+                    testResult.ok
+                      ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-500'
+                      : 'bg-red-500/10 border-red-500/40 text-red-500'
+                  )}
+                >
+                  {testResult.message}
+                </div>
+              )}
+
+              <div className="pt-2 flex items-center justify-between gap-2 border-t border-border-main">
+                <button
+                  type="button"
+                  onClick={handleTestConnection}
+                  disabled={testingConn}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-border-main bg-bg-editor hover:border-blue-500 text-xs font-medium disabled:opacity-50 transition-colors"
+                >
+                  {testingConn ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <PlugZap className="w-3.5 h-3.5 text-amber-500" />
+                  )}
+                  <span>Test Koneksi</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsProfileModalOpen(false)}
+                    className="px-3 py-2 rounded-lg text-xs font-medium text-text-muted hover:text-text-main"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingProfile}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50 transition-colors"
+                  >
+                    {savingProfile && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Simpan Profile</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {isDeleteConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-bg-panel border border-border-main rounded-2xl w-full max-w-md shadow-2xl p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-red-500/15 text-red-500 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-text-main">
+                  Hapus {selectedKeys.size} Foto dari S3?
+                </h3>
+                <p className="text-xs text-text-muted mt-1">
+                  File akan dihapus permanen dari bucket <strong>{selectedBucket}</strong> dan tidak bisa dikembalikan.
+                </p>
+              </div>
+            </div>
+
+            <div className="max-h-36 overflow-y-auto bg-bg-editor border border-border-main rounded-lg p-2.5 space-y-1 text-[11px] font-mono text-text-muted">
+              {Array.from(selectedKeys)
+                .slice(0, 20)
+                .map((k) => (
+                  <div key={k} className="truncate">
+                    • {k}
+                  </div>
+                ))}
+              {selectedKeys.size > 20 && (
+                <div className="text-text-main font-semibold">
+                  ...dan {selectedKeys.size - 20} file lainnya
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs text-text-muted mb-1.5">
+                Ketik{' '}
+                <code className="px-1.5 py-0.5 rounded bg-red-500/10 text-red-500 font-bold">
+                  confirm
+                </code>{' '}
+                untuk melanjutkan penghapusan:
+              </label>
+              <input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="confirm"
+                autoFocus
+                className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs font-mono text-text-main focus:outline-none focus:border-red-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteConfirmText('');
+                  setIsDeleteConfirmOpen(false);
+                }}
+                disabled={deleting}
+                className="px-3.5 py-2 rounded-lg text-xs font-medium border border-border-main hover:bg-bg-editor"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={deleting || deleteConfirmText.trim() !== 'confirm'}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {deleting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Ya, Hapus Permanen</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Modal */}
+      {activeLightboxItem && lightboxIndex !== null && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 flex flex-col"
+          onClick={() => setLightboxIndex(null)}
+        >
+          {/* Lightbox Top Bar */}
+          <div
+            className="px-4 py-3 flex items-center justify-between text-white bg-black/40"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-semibold truncate">{activeLightboxItem.fileName}</p>
+              <p className="text-[11px] text-white/70 truncate">
+                {activeLightboxItem.key} • {formatBytes(activeLightboxItem.size)} •{' '}
+                {formatDateTime(activeLightboxItem.lastModified)}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <a
+                href={activeLightboxItem.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-medium"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Buka Tab Baru</span>
+              </a>
+              <button
+                onClick={() => {
+                  setSelectedKeys(new Set([activeLightboxItem.key]));
+                  setDeleteConfirmText('');
+                  setIsDeleteConfirmOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-medium"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus</span>
+              </button>
+              <button
+                onClick={() => setLightboxIndex(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Lightbox Image Area */}
+          <div className="flex-1 relative flex items-center justify-center p-4 overflow-hidden">
+            {lightboxIndex > 0 && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex(lightboxIndex - 1);
+                }}
+                className="absolute left-4 z-10 p-2.5 rounded-full bg-black/60 hover:bg-black/80 text-white transition-colors"
+              >
+                <ChevronLeft className="w-6 h-6" />
+              </button>
+            )}
+
+            <img
+              src={activeLightboxItem.url}
+              alt={activeLightboxItem.fileName}
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
+            />
+
+            {lightboxIndex < filteredItems.length - 1 && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex(lightboxIndex + 1);
+                }}
+                className="absolute right-4 z-10 p-2.5 rounded-full bg-black/60 hover:bg-black/80 text-white transition-colors"
+              >
+                <ChevronRight className="w-6 h-6" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
