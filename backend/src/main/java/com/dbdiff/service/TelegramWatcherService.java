@@ -9,6 +9,7 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -43,6 +44,9 @@ public class TelegramWatcherService {
     private final ConnectionManagerService connectionManagerService;
     private final TelegramSenderService senderService;
 
+    @Value("${app.scheduling.enabled:true}")
+    private boolean schedulingEnabled;
+
     private final Map<String, ScheduledFuture<?>> pollingTasks = new ConcurrentHashMap<>();
     private final Map<String, AtomicBoolean> pgListenerFlags = new ConcurrentHashMap<>();
     private final Map<String, Thread> pgListenerThreads = new ConcurrentHashMap<>();
@@ -70,6 +74,10 @@ public class TelegramWatcherService {
 
     @EventListener(ApplicationReadyEvent.class)
     public void initWatchers() {
+        if (!schedulingEnabled) {
+            logger.info("Telegram real-time watchers skipped (app.scheduling.enabled=false)");
+            return;
+        }
         try {
             List<TelegramWatcher> active = watcherRepository.findAllActive();
             logger.info("Initializing {} active Telegram real-time watchers...", active.size());
@@ -285,6 +293,10 @@ public class TelegramWatcherService {
                     java.lang.reflect.Method getNotificationsMethod = pgConnClass.getMethod("getNotifications", int.class);
                     java.lang.reflect.Method getParamMethod = Class.forName("org.postgresql.PGNotification").getMethod("getParameter");
                     logger.info("PG_LISTEN_NOTIFY active on channel '{}' for watcher '{}'", channel, w.getName());
+                    if ("RETRYING".equals(w.getLastStatus())) {
+                        watcherRepository.updateRuntimeState(watcherId, null, 0, "STANDBY",
+                                "Connected & listening on channel '" + channel + "'");
+                    }
 
                     while (running.get()) {
                         Object[] notifications = (Object[]) getNotificationsMethod.invoke(pgConn, 3000);

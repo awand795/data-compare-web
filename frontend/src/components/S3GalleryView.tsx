@@ -27,6 +27,13 @@ import {
   PanelLeftOpen,
   HardDrive,
   ArrowUpLeft,
+  Download,
+  KeyRound,
+  Copy,
+  Check,
+  Code2,
+  RotateCw,
+  ImagePlus,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppStore } from '../store/useAppStore';
@@ -39,6 +46,21 @@ interface S3Profile {
   region: string;
   endpointUrl?: string | null;
   hasSecret?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+interface S3ApiToken {
+  id: string;
+  name: string;
+  token: string;
+  profileId: string;
+  bucket: string;
+  basePrefix?: string | null;
+  allowGet: boolean;
+  allowUpload: boolean;
+  allowDelete: boolean;
+  active: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -277,11 +299,37 @@ export const S3GalleryView: React.FC = () => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [bucketRegion, setBucketRegion] = useState<string>('');
 
-  // Selection & Delete
+  // Selection & Delete & Download
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  // Upload modal
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [uploadSubfolder, setUploadSubfolder] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const uploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  // API & Token modal
+  const [isTokenModalOpen, setIsTokenModalOpen] = useState(false);
+  const [tokens, setTokens] = useState<S3ApiToken[]>([]);
+  const [loadingTokens, setLoadingTokens] = useState(false);
+  const [editingTokenId, setEditingTokenId] = useState<string | null>(null);
+  const [tokName, setTokName] = useState('');
+  const [tokProfileId, setTokProfileId] = useState('');
+  const [tokBucket, setTokBucket] = useState('');
+  const [tokBasePrefix, setTokBasePrefix] = useState('');
+  const [tokAllowGet, setTokAllowGet] = useState(true);
+  const [tokAllowUpload, setTokAllowUpload] = useState(true);
+  const [tokAllowDelete, setTokAllowDelete] = useState(true);
+  const [tokActive, setTokActive] = useState(true);
+  const [savingToken, setSavingToken] = useState(false);
+  const [copiedTokenId, setCopiedTokenId] = useState<string | null>(null);
+  const [showApiDocs, setShowApiDocs] = useState(false);
+  const [tokProfileBuckets, setTokProfileBuckets] = useState<string[]>([]);
 
   // Lightbox
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -743,6 +791,260 @@ export const S3GalleryView: React.FC = () => {
     }
   };
 
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleDownloadSingle = async (item: S3GalleryItem) => {
+    if (!selectedProfileId || !selectedBucket) return;
+    setDownloading(true);
+    try {
+      const params = new URLSearchParams({
+        profileId: selectedProfileId,
+        bucket: selectedBucket,
+        key: item.key,
+      });
+      const res = await fetch(`/api/s3/objects/download?${params.toString()}`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      triggerBlobDownload(blob, item.fileName || 'photo');
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal mengunduh foto', message: err.message });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleDownloadSelected = async () => {
+    if (!selectedProfileId || !selectedBucket || selectedKeys.size === 0) return;
+    if (selectedKeys.size === 1) {
+      const onlyKey = Array.from(selectedKeys)[0];
+      const item = items.find((i) => i.key === onlyKey);
+      if (item) {
+        await handleDownloadSingle(item);
+        return;
+      }
+    }
+
+    setDownloading(true);
+    try {
+      const res = await fetch('/api/s3/objects/download-zip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileId: selectedProfileId,
+          bucket: selectedBucket,
+          keys: Array.from(selectedKeys),
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      triggerBlobDownload(blob, `${selectedBucket}-photos.zip`);
+      addToast({
+        type: 'success',
+        title: 'Download ZIP dimulai',
+        message: `${selectedKeys.size} foto dikemas ke .zip`,
+      });
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal mengunduh ZIP', message: err.message });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const openUploadModal = () => {
+    setUploadFiles([]);
+    setUploadSubfolder(prefix);
+    setIsUploadModalOpen(true);
+  };
+
+  const handleUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedProfileId || !selectedBucket || uploadFiles.length === 0) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('profileId', selectedProfileId);
+      fd.append('bucket', selectedBucket);
+      fd.append('prefix', uploadSubfolder.trim());
+      fd.append('overwrite', 'false');
+      for (const f of uploadFiles) {
+        fd.append('files', f);
+      }
+
+      const res = await fetch('/api/s3/objects/upload', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      addToast({
+        type: data.errors?.length ? 'warning' : 'success',
+        title: `${data.uploadedCount} foto berhasil diupload`,
+        message: data.errors?.length
+          ? `${data.errors.length} gagal: ${data.errors[0]?.message}`
+          : `Ke ${selectedBucket}/${uploadSubfolder.trim()}`,
+      });
+      setIsUploadModalOpen(false);
+      setUploadFiles([]);
+      await fetchObjects(false, null);
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal upload foto', message: err.message });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  // API Tokens handlers
+  const loadTokens = async () => {
+    setLoadingTokens(true);
+    try {
+      const res = await fetch('/api/s3/tokens');
+      if (!res.ok) throw new Error(await res.text());
+      const data: S3ApiToken[] = await res.json();
+      setTokens(data);
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal memuat token API', message: err.message });
+    } finally {
+      setLoadingTokens(false);
+    }
+  };
+
+  const loadBucketsForTokenProfile = async (profId: string) => {
+    if (!profId) {
+      setTokProfileBuckets([]);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/s3/buckets?profileId=${encodeURIComponent(profId)}`);
+      if (res.ok) {
+        const list: S3BucketInfo[] = await res.json();
+        const names = list.map((b) => b.name);
+        setTokProfileBuckets(names);
+        if (!tokBucket && names.length > 0) setTokBucket(names[0]);
+      } else {
+        setTokProfileBuckets(getSavedBucketsForProfile(profId));
+      }
+    } catch {
+      setTokProfileBuckets(getSavedBucketsForProfile(profId));
+    }
+  };
+
+  const resetTokenForm = () => {
+    setEditingTokenId(null);
+    setTokName('');
+    const defProf = selectedProfileId || profiles[0]?.id || '';
+    setTokProfileId(defProf);
+    setTokBucket(selectedBucket || '');
+    setTokBasePrefix('');
+    setTokAllowGet(true);
+    setTokAllowUpload(true);
+    setTokAllowDelete(true);
+    setTokActive(true);
+    if (defProf) loadBucketsForTokenProfile(defProf);
+  };
+
+  const openTokenModal = () => {
+    resetTokenForm();
+    setShowApiDocs(false);
+    setIsTokenModalOpen(true);
+    loadTokens();
+  };
+
+  const handleSaveToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tokName.trim() || !tokProfileId || !tokBucket.trim()) {
+      addToast({
+        type: 'warning',
+        title: 'Lengkapi form token',
+        message: 'Nama token, Profile S3, dan Bucket wajib diisi.',
+      });
+      return;
+    }
+    setSavingToken(true);
+    try {
+      const url = editingTokenId ? `/api/s3/tokens/${editingTokenId}` : '/api/s3/tokens';
+      const method = editingTokenId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: tokName.trim(),
+          profileId: tokProfileId,
+          bucket: tokBucket.trim(),
+          basePrefix: tokBasePrefix.trim(),
+          allowGet: tokAllowGet,
+          allowUpload: tokAllowUpload,
+          allowDelete: tokAllowDelete,
+          active: tokActive,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      addToast({
+        type: 'success',
+        title: editingTokenId ? 'Token diperbarui' : 'Token API S3 dibuat',
+        message: data.name,
+      });
+      resetTokenForm();
+      await loadTokens();
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal menyimpan token', message: err.message });
+    } finally {
+      setSavingToken(false);
+    }
+  };
+
+  const handleRegenerateToken = async (tok: S3ApiToken) => {
+    if (!window.confirm(`Generate ulang token untuk "${tok.name}"? Token lama tidak akan berlaku lagi.`)) return;
+    try {
+      const res = await fetch(`/api/s3/tokens/${tok.id}?regenerate=true`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(tok),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      addToast({ type: 'success', title: 'Token berhasil di-regenerate' });
+      await loadTokens();
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal regenerate token', message: err.message });
+    }
+  };
+
+  const handleDeleteToken = async (tok: S3ApiToken) => {
+    if (!window.confirm(`Hapus token "${tok.name}"?`)) return;
+    try {
+      const res = await fetch(`/api/s3/tokens/${tok.id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error(await res.text());
+      addToast({ type: 'success', title: 'Token dihapus', message: tok.name });
+      if (editingTokenId === tok.id) resetTokenForm();
+      await loadTokens();
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal menghapus token', message: err.message });
+    }
+  };
+
+  const copyTokenText = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedTokenId(id);
+      setTimeout(() => setCopiedTokenId(null), 1500);
+    } catch {
+      addToast({ type: 'error', title: 'Gagal menyalin token' });
+    }
+  };
+
   const activeLightboxItem = lightboxIndex !== null ? filteredItems[lightboxIndex] : null;
 
   useEffect(() => {
@@ -1008,6 +1310,21 @@ export const S3GalleryView: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* Sidebar Footer: API & Token */}
+          <div className="p-3 border-t border-border-main shrink-0">
+            <button
+              type="button"
+              onClick={openTokenModal}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-bg-editor border border-border-main hover:border-blue-500/60 text-xs font-semibold text-text-main transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <KeyRound className="w-3.5 h-3.5 text-blue-500" />
+                <span>API & Token S3</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-text-muted" />
+            </button>
+          </div>
         </aside>
       )}
 
@@ -1265,6 +1582,19 @@ export const S3GalleryView: React.FC = () => {
               )}
             </div>
 
+            {/* Upload Foto */}
+            {selectedBucket && (
+              <button
+                type="button"
+                onClick={openUploadModal}
+                title="Upload Foto ke Folder Aktif"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Upload</span>
+              </button>
+            )}
+
             {/* Selection Actions */}
             {selectedBucket && filteredItems.length > 0 && (
               <>
@@ -1286,18 +1616,51 @@ export const S3GalleryView: React.FC = () => {
                 </button>
 
                 {selectedKeys.size > 0 && (
-                  <button
-                    onClick={() => {
-                      setDeleteConfirmText('');
-                      setIsDeleteConfirmOpen(true);
-                    }}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Hapus ({selectedKeys.size})</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSelected}
+                      disabled={downloading}
+                      title={
+                        selectedKeys.size === 1
+                          ? 'Download foto terpilih'
+                          : 'Download foto terpilih sebagai ZIP'
+                      }
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs disabled:opacity-50 transition-colors"
+                    >
+                      {downloading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Download className="w-3.5 h-3.5" />
+                      )}
+                      <span>Download ({selectedKeys.size})</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        setDeleteConfirmText('');
+                        setIsDeleteConfirmOpen(true);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus ({selectedKeys.size})</span>
+                    </button>
+                  </>
                 )}
               </>
+            )}
+
+            {/* API & Token shortcut (especially useful when sidebar is collapsed) */}
+            {!sidebarOpen && (
+              <button
+                type="button"
+                onClick={openTokenModal}
+                title="API & Token S3"
+                className="p-1.5 rounded-lg bg-bg-editor border border-border-main hover:border-blue-500/50 text-blue-500 transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+              </button>
             )}
 
             {/* Refresh */}
@@ -1993,6 +2356,19 @@ export const S3GalleryView: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleDownloadSingle(activeLightboxItem)}
+                disabled={downloading}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-medium disabled:opacity-50"
+              >
+                {downloading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>Download</span>
+              </button>
               <a
                 href={activeLightboxItem.url}
                 target="_blank"
@@ -2054,6 +2430,504 @@ export const S3GalleryView: React.FC = () => {
                 <ChevronRight className="w-6 h-6" />
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Upload Foto Modal */}
+      {isUploadModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-bg-panel border border-border-main rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-border-main flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ImagePlus className="w-4 h-4 text-blue-500" />
+                <h3 className="text-sm font-bold">Upload Foto ke S3</h3>
+              </div>
+              <button
+                onClick={() => setIsUploadModalOpen(false)}
+                className="p-1 rounded hover:bg-bg-editor text-text-muted hover:text-text-main"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUploadSubmit} className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div>
+                  <label className="block font-medium text-text-muted mb-1">Bucket Tujuan</label>
+                  <div className="bg-bg-editor border border-border-main rounded-lg px-3 py-2 font-semibold text-text-main truncate">
+                    {selectedBucket}
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-medium text-text-muted mb-1">Folder Tujuan</label>
+                  <input
+                    type="text"
+                    value={uploadSubfolder}
+                    onChange={(e) => setUploadSubfolder(e.target.value)}
+                    placeholder="Kosongkan untuk Root"
+                    className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const dropped = Array.from(e.dataTransfer.files || []).filter((f) =>
+                    f.type.startsWith('image/')
+                  );
+                  if (dropped.length > 0) {
+                    setUploadFiles((prev) => [...prev, ...dropped]);
+                  }
+                }}
+                onClick={() => uploadInputRef.current?.click()}
+                className="border-2 border-dashed border-border-main hover:border-blue-500/60 rounded-xl p-6 text-center cursor-pointer bg-bg-editor/40 transition-colors"
+              >
+                <input
+                  ref={uploadInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files || []);
+                    if (picked.length > 0) {
+                      setUploadFiles((prev) => [...prev, ...picked]);
+                    }
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <Upload className="w-7 h-7 text-blue-500 mx-auto mb-2" />
+                <p className="text-xs font-semibold text-text-main">
+                  Klik untuk pilih foto atau drag & drop ke sini
+                </p>
+                <p className="text-[11px] text-text-muted mt-1">
+                  Bisa pilih banyak foto sekaligus. Jika nama file sama, otomatis diberi timestamp agar tidak menimpa file lama.
+                </p>
+              </div>
+
+              {uploadFiles.length > 0 && (
+                <div className="max-h-40 overflow-y-auto bg-bg-editor border border-border-main rounded-xl p-2 space-y-1">
+                  {uploadFiles.map((f, idx) => (
+                    <div
+                      key={`${f.name}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg hover:bg-bg-panel text-xs"
+                    >
+                      <span className="truncate font-medium text-text-main">{f.name}</span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] text-text-muted">{formatBytes(f.size)}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setUploadFiles((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="text-text-muted hover:text-red-500"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-border-main">
+                <button
+                  type="button"
+                  onClick={() => setIsUploadModalOpen(false)}
+                  disabled={uploading}
+                  className="px-3.5 py-2 rounded-lg text-xs font-medium text-text-muted hover:text-text-main"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={uploading || uploadFiles.length === 0}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {uploading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {uploading ? 'Mengupload...' : `Upload (${uploadFiles.length} Foto)`}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* API & Token Manager Modal */}
+      {isTokenModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-bg-panel border border-border-main rounded-2xl w-full max-w-4xl max-h-[90vh] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-border-main flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-blue-500" />
+                <div>
+                  <h3 className="text-sm font-bold">S3 Storage API & Token</h3>
+                  <p className="text-[11px] text-text-muted">
+                    Buat token untuk Get, Upload (Base64), dan Delete foto dari aplikasi lain tanpa expose AWS key.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowApiDocs((v) => !v)}
+                  className={clsx(
+                    'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors',
+                    showApiDocs
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-bg-editor border-border-main text-text-main hover:border-blue-500'
+                  )}
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  <span>{showApiDocs ? 'Tutup Docs API' : 'Lihat Docs API'}</span>
+                </button>
+                <button
+                  onClick={() => setIsTokenModalOpen(false)}
+                  className="p-1 rounded hover:bg-bg-editor text-text-muted hover:text-text-main"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {showApiDocs && (
+                <div className="bg-bg-editor border border-border-main rounded-xl p-4 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-text-main">
+                      Panduan API S3 Storage (Base64)
+                    </h4>
+                    <span className="text-[11px] text-text-muted">
+                      Header: <code>Authorization: Bearer &lt;TOKEN&gt;</code> atau <code>X-API-Key: &lt;TOKEN&gt;</code>
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div className="bg-bg-panel border border-border-main rounded-lg p-3 space-y-1.5">
+                      <p className="font-bold text-blue-500">1. Upload Foto (Multiple Base64)</p>
+                      <code className="block text-[11px] text-text-muted">
+                        POST /api/s3/v1/upload
+                      </code>
+                      <pre className="text-[10px] bg-bg-editor p-2 rounded overflow-x-auto text-text-main">
+{`{
+  "folder": "invoice/2026",
+  "files": [
+    {
+      "fileName": "nota1.jpg",
+      "base64": "data:image/jpeg;base64,..."
+    }
+  ]
+}`}
+                      </pre>
+                    </div>
+
+                    <div className="bg-bg-panel border border-border-main rounded-lg p-3 space-y-1.5">
+                      <p className="font-bold text-emerald-500">2. Get Foto (Return Base64)</p>
+                      <code className="block text-[11px] text-text-muted">
+                        POST /api/s3/v1/get (atau GET /api/s3/v1/photo?folder=...&amp;fileName=...)
+                      </code>
+                      <pre className="text-[10px] bg-bg-editor p-2 rounded overflow-x-auto text-text-main">
+{`{
+  "folder": "invoice/2026",
+  "fileName": "nota1.jpg"
+}
+// atau multiple:
+// { "files": [{ "folder": "...", "fileName": "..." }] }`}
+                      </pre>
+                    </div>
+
+                    <div className="bg-bg-panel border border-border-main rounded-lg p-3 space-y-1.5">
+                      <p className="font-bold text-red-500">3. Delete Foto</p>
+                      <code className="block text-[11px] text-text-muted">
+                        POST /api/s3/v1/delete
+                      </code>
+                      <pre className="text-[10px] bg-bg-editor p-2 rounded overflow-x-auto text-text-main">
+{`{
+  "folder": "invoice/2026",
+  "fileName": "nota1.jpg"
+}
+// atau: { "keys": ["invoice/2026/nota1.jpg"] }`}
+                      </pre>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Create / Edit Token Form */}
+              <form
+                onSubmit={handleSaveToken}
+                className="bg-bg-editor/60 border border-border-main rounded-xl p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-text-main">
+                    {editingTokenId ? 'Edit Token API S3' : 'Buat Token API Baru'}
+                  </h4>
+                  {editingTokenId && (
+                    <button
+                      type="button"
+                      onClick={resetTokenForm}
+                      className="text-[11px] text-blue-500 hover:underline"
+                    >
+                      + Buat Baru
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-text-muted mb-1">
+                      Nama Aplikasi / Token
+                    </label>
+                    <input
+                      type="text"
+                      value={tokName}
+                      onChange={(e) => setTokName(e.target.value)}
+                      placeholder="Contoh: App Mobile ERP"
+                      required
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-text-muted mb-1">
+                      Profile S3
+                    </label>
+                    <select
+                      value={tokProfileId}
+                      onChange={(e) => {
+                        setTokProfileId(e.target.value);
+                        setTokBucket('');
+                        loadBucketsForTokenProfile(e.target.value);
+                      }}
+                      required
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="">Pilih profile...</option>
+                      {profiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.region})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-text-muted mb-1">
+                      Bucket S3
+                    </label>
+                    {tokProfileBuckets.length > 0 ? (
+                      <select
+                        value={tokBucket}
+                        onChange={(e) => setTokBucket(e.target.value)}
+                        required
+                        className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                      >
+                        <option value="">Pilih bucket...</option>
+                        {tokProfileBuckets.map((b) => (
+                          <option key={b} value={b}>
+                            {b}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={tokBucket}
+                        onChange={(e) => setTokBucket(e.target.value)}
+                        placeholder="Nama bucket S3"
+                        required
+                        className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-text-muted mb-1">
+                      Base Folder (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={tokBasePrefix}
+                      onChange={(e) => setTokBasePrefix(e.target.value)}
+                      placeholder="Mis: erp-uploads/"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tokAllowGet}
+                        onChange={(e) => setTokAllowGet(e.target.checked)}
+                        className="rounded border-border-main text-blue-600"
+                      />
+                      <span>Get (Base64)</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tokAllowUpload}
+                        onChange={(e) => setTokAllowUpload(e.target.checked)}
+                        className="rounded border-border-main text-blue-600"
+                      />
+                      <span>Upload (Base64)</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tokAllowDelete}
+                        onChange={(e) => setTokAllowDelete(e.target.checked)}
+                        className="rounded border-border-main text-blue-600"
+                      />
+                      <span>Delete</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tokActive}
+                        onChange={(e) => setTokActive(e.target.checked)}
+                        className="rounded border-border-main text-emerald-600"
+                      />
+                      <span>Aktif</span>
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingToken}
+                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {savingToken && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{editingTokenId ? 'Update Token' : 'Generate Token'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Tokens List */}
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-text-muted uppercase tracking-wider">
+                  Daftar Token ({tokens.length})
+                </h4>
+
+                {loadingTokens ? (
+                  <div className="py-6 text-center text-xs text-text-muted flex items-center justify-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-500" />
+                    <span>Memuat daftar token...</span>
+                  </div>
+                ) : tokens.length === 0 ? (
+                  <div className="border border-dashed border-border-main rounded-xl py-8 text-center text-xs text-text-muted">
+                    Belum ada token API S3. Buat token di form atas untuk mulai menghubungkan aplikasi lain.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {tokens.map((tok) => {
+                      const profName =
+                        profiles.find((p) => p.id === tok.profileId)?.name || tok.profileId;
+                      return (
+                        <div
+                          key={tok.id}
+                          className="bg-bg-editor/50 border border-border-main rounded-xl p-3 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-bold text-text-main">{tok.name}</span>
+                              <span
+                                className={clsx(
+                                  'text-[10px] px-1.5 py-0.5 rounded font-semibold',
+                                  tok.active
+                                    ? 'bg-emerald-500/15 text-emerald-500'
+                                    : 'bg-red-500/15 text-red-500'
+                                )}
+                              >
+                                {tok.active ? 'Aktif' : 'Nonaktif'}
+                              </span>
+                              <span className="text-[11px] text-text-muted">
+                                {profName} • <strong>{tok.bucket}</strong>
+                                {tok.basePrefix ? ` / ${tok.basePrefix}` : ''}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <code className="text-[11px] bg-bg-panel border border-border-main px-2 py-0.5 rounded font-mono text-text-main">
+                                {tok.token}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => copyTokenText(tok.id, tok.token)}
+                                className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded bg-bg-panel border border-border-main hover:border-blue-500 text-text-main"
+                              >
+                                {copiedTokenId === tok.id ? (
+                                  <Check className="w-3 h-3 text-emerald-500" />
+                                ) : (
+                                  <Copy className="w-3 h-3" />
+                                )}
+                                <span>{copiedTokenId === tok.id ? 'Tersalin' : 'Copy'}</span>
+                              </button>
+                              <span className="text-[10px] text-text-muted">
+                                Izin:{' '}
+                                {[
+                                  tok.allowGet && 'GET',
+                                  tok.allowUpload && 'UPLOAD',
+                                  tok.allowDelete && 'DELETE',
+                                ]
+                                  .filter(Boolean)
+                                  .join(', ') || '-'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingTokenId(tok.id);
+                                setTokName(tok.name);
+                                setTokProfileId(tok.profileId);
+                                setTokBucket(tok.bucket);
+                                setTokBasePrefix(tok.basePrefix || '');
+                                setTokAllowGet(tok.allowGet);
+                                setTokAllowUpload(tok.allowUpload);
+                                setTokAllowDelete(tok.allowDelete);
+                                setTokActive(tok.active);
+                                loadBucketsForTokenProfile(tok.profileId);
+                              }}
+                              title="Edit Token"
+                              className="p-1.5 rounded-lg hover:bg-bg-panel text-text-muted hover:text-text-main"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleRegenerateToken(tok)}
+                              title="Regenerate Token"
+                              className="p-1.5 rounded-lg hover:bg-bg-panel text-text-muted hover:text-amber-500"
+                            >
+                              <RotateCw className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteToken(tok)}
+                              title="Hapus Token"
+                              className="p-1.5 rounded-lg hover:bg-bg-panel text-text-muted hover:text-red-500"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       )}

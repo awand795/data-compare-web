@@ -1,12 +1,21 @@
 package com.dbdiff.s3.controller;
 
+import com.dbdiff.s3.model.S3ApiToken;
 import com.dbdiff.s3.model.S3Profile;
+import com.dbdiff.s3.repository.S3ApiTokenRepository;
 import com.dbdiff.s3.repository.S3ProfileRepository;
 import com.dbdiff.s3.service.S3GalleryService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -17,6 +26,9 @@ public class S3GalleryController {
 
     @Autowired
     private S3ProfileRepository profileRepository;
+
+    @Autowired
+    private S3ApiTokenRepository tokenRepository;
 
     @Autowired
     private S3GalleryService galleryService;
@@ -126,5 +138,124 @@ public class S3GalleryController {
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
+    }
+
+    @PostMapping(value = "/objects/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadObjects(
+            @RequestParam String profileId,
+            @RequestParam String bucket,
+            @RequestParam(required = false, defaultValue = "") String prefix,
+            @RequestParam(required = false, defaultValue = "false") boolean overwrite,
+            @RequestPart("files") List<MultipartFile> files
+    ) {
+        try {
+            if (files == null || files.isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Tidak ada file yang dipilih."));
+            }
+            List<Map<String, Object>> uploaded = new ArrayList<>();
+            List<Map<String, String>> errors = new ArrayList<>();
+            for (MultipartFile file : files) {
+                String origName = file.getOriginalFilename();
+                try {
+                    Map<String, Object> item = galleryService.uploadBytes(
+                            profileId,
+                            bucket,
+                            prefix,
+                            origName,
+                            file.getBytes(),
+                            file.getContentType(),
+                            overwrite
+                    );
+                    uploaded.add(item);
+                } catch (Exception ex) {
+                    errors.add(Map.of(
+                            "fileName", origName != null ? origName : "unknown",
+                            "message", ex.getMessage() != null ? ex.getMessage() : "Upload gagal"
+                    ));
+                }
+            }
+            return ResponseEntity.ok(Map.of(
+                    "uploadedCount", uploaded.size(),
+                    "uploaded", uploaded,
+                    "errors", errors
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/objects/download")
+    public ResponseEntity<?> downloadSingleObject(
+            @RequestParam String profileId,
+            @RequestParam String bucket,
+            @RequestParam String key
+    ) {
+        try {
+            S3GalleryService.DownloadedObject obj = galleryService.downloadObject(profileId, bucket, key);
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentDisposition(
+                    ContentDisposition.attachment().filename(obj.fileName(), StandardCharsets.UTF_8).build()
+            );
+            headers.setContentType(MediaType.parseMediaType(obj.contentType()));
+            headers.setContentLength(obj.bytes().length);
+            return ResponseEntity.ok().headers(headers).body(obj.bytes());
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/objects/download-zip")
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<StreamingResponseBody> downloadZip(@RequestBody Map<String, Object> body) {
+        String profileId = body.get("profileId") != null ? body.get("profileId").toString() : "";
+        String bucket = body.get("bucket") != null ? body.get("bucket").toString() : "";
+        List<String> keys = body.get("keys") instanceof List ? (List<String>) body.get("keys") : List.of();
+
+        StreamingResponseBody stream = outputStream -> {
+            galleryService.streamZip(profileId, bucket, keys, outputStream);
+        };
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentDisposition(
+                ContentDisposition.attachment().filename("s3-gallery-photos.zip", StandardCharsets.UTF_8).build()
+        );
+        headers.setContentType(MediaType.parseMediaType("application/zip"));
+        return ResponseEntity.ok().headers(headers).body(stream);
+    }
+
+    // ─── API Tokens CRUD ───────────────────────────────────────────────────────
+
+    @GetMapping("/tokens")
+    public List<S3ApiToken> listTokens() {
+        return tokenRepository.findAll();
+    }
+
+    @PostMapping("/tokens")
+    public ResponseEntity<?> createToken(@RequestBody S3ApiToken token) {
+        if (token.getName() == null || token.getName().trim().isEmpty()
+                || token.getProfileId() == null || token.getProfileId().trim().isEmpty()
+                || token.getBucket() == null || token.getBucket().trim().isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Nama token, Profile S3, dan Bucket wajib diisi."));
+        }
+        return ResponseEntity.ok(tokenRepository.save(token));
+    }
+
+    @PutMapping("/tokens/{id}")
+    public ResponseEntity<?> updateToken(
+            @PathVariable String id,
+            @RequestParam(required = false, defaultValue = "false") boolean regenerate,
+            @RequestBody S3ApiToken token
+    ) {
+        S3ApiToken updated = tokenRepository.update(id, token, regenerate);
+        if (updated == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(updated);
+    }
+
+    @DeleteMapping("/tokens/{id}")
+    public ResponseEntity<?> deleteToken(@PathVariable String id) {
+        tokenRepository.delete(id);
+        return ResponseEntity.ok(Map.of("success", true));
     }
 }

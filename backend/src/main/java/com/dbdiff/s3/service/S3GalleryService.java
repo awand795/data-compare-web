@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseBytes;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
@@ -14,6 +16,8 @@ import software.amazon.awssdk.services.s3.model.*;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +25,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 @Service
 public class S3GalleryService {
@@ -28,6 +34,7 @@ public class S3GalleryService {
     private static final ZoneId JAKARTA_ZONE = ZoneId.of("Asia/Jakarta");
     private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy-MM").withZone(JAKARTA_ZONE);
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd").withZone(JAKARTA_ZONE);
+    private static final DateTimeFormatter TS_SUFFIX_FMT = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(JAKARTA_ZONE);
 
     private static final Set<String> IMAGE_EXTENSIONS = Set.of(
             "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "avif", "heic", "jfif"
@@ -296,6 +303,218 @@ public class S3GalleryService {
         out.put("deletedCount", deletedCount);
         out.put("errors", errors);
         return out;
+    }
+
+    public record DownloadedObject(
+            String key,
+            String fileName,
+            String contentType,
+            long size,
+            Instant lastModified,
+            byte[] bytes
+    ) {}
+
+    public Map<String, Object> uploadBytes(
+            String profileId,
+            String bucket,
+            String folder,
+            String rawFileName,
+            byte[] bytes,
+            String contentType,
+            boolean overwrite
+    ) {
+        if (bytes == null || bytes.length == 0) {
+            throw new IllegalArgumentException("File kosong.");
+        }
+        S3Profile p = requireProfile(profileId);
+        Region bucketRegion = resolveBucketRegion(p, bucket);
+
+        String cleanFileName = sanitizeFileName(rawFileName);
+        String cleanFolder = normalizeFolderPrefix(folder);
+        String resolvedContentType = (contentType != null && !contentType.trim().isEmpty())
+                ? contentType.trim()
+                : guessContentType(cleanFileName);
+
+        try (S3Client client = buildClient(p, bucketRegion);
+             S3Presigner presigner = buildPresigner(p, bucketRegion)) {
+
+            String targetKey = cleanFolder + cleanFileName;
+            if (!overwrite) {
+                targetKey = resolveUniqueKey(client, bucket, cleanFolder, cleanFileName);
+            }
+
+            PutObjectRequest putReq = PutObjectRequest.builder()
+                    .bucket(bucket)
+                    .key(targetKey)
+                    .contentType(resolvedContentType)
+                    .contentLength((long) bytes.length)
+                    .build();
+
+            client.putObject(putReq, RequestBody.fromBytes(bytes));
+
+            Instant now = Instant.now();
+            String finalFileName = targetKey.contains("/")
+                    ? targetKey.substring(targetKey.lastIndexOf('/') + 1)
+                    : targetKey;
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("key", targetKey);
+            item.put("fileName", finalFileName);
+            item.put("folder", cleanFolder);
+            item.put("contentType", resolvedContentType);
+            item.put("size", bytes.length);
+            item.put("lastModified", now.toString());
+            item.put("dateKey", DATE_FMT.format(now));
+            item.put("url", presignGetUrl(presigner, bucket, targetKey));
+            return item;
+        }
+    }
+
+    public DownloadedObject downloadObject(String profileId, String bucket, String key) {
+        if (key == null || key.trim().isEmpty()) {
+            throw new IllegalArgumentException("Key file wajib diisi.");
+        }
+        S3Profile p = requireProfile(profileId);
+        Region bucketRegion = resolveBucketRegion(p, bucket);
+        String cleanKey = key.trim().replaceAll("^/+", "");
+
+        try (S3Client client = buildClient(p, bucketRegion)) {
+            GetObjectRequest getReq = GetObjectRequest.builder()
+                    .bucket(bucket)
+                    .key(cleanKey)
+                    .build();
+            ResponseBytes<GetObjectResponse> respBytes = client.getObjectAsBytes(getReq);
+            GetObjectResponse meta = respBytes.response();
+            String fileName = cleanKey.contains("/")
+                    ? cleanKey.substring(cleanKey.lastIndexOf('/') + 1)
+                    : cleanKey;
+            String ct = meta.contentType() != null && !meta.contentType().isEmpty()
+                    ? meta.contentType()
+                    : guessContentType(fileName);
+            long size = meta.contentLength() != null ? meta.contentLength() : respBytes.asByteArray().length;
+            return new DownloadedObject(
+                    cleanKey,
+                    fileName,
+                    ct,
+                    size,
+                    meta.lastModified(),
+                    respBytes.asByteArray()
+            );
+        }
+    }
+
+    public void streamZip(String profileId, String bucket, List<String> keys, OutputStream out) throws IOException {
+        if (keys == null || keys.isEmpty()) {
+            throw new IllegalArgumentException("Daftar key kosong.");
+        }
+        S3Profile p = requireProfile(profileId);
+        Region bucketRegion = resolveBucketRegion(p, bucket);
+        Set<String> usedEntryNames = new HashSet<>();
+
+        try (S3Client client = buildClient(p, bucketRegion);
+             ZipOutputStream zos = new ZipOutputStream(out)) {
+            for (String rawKey : keys) {
+                if (rawKey == null || rawKey.trim().isEmpty()) continue;
+                String cleanKey = rawKey.trim().replaceAll("^/+", "");
+                GetObjectRequest getReq = GetObjectRequest.builder()
+                        .bucket(bucket)
+                        .key(cleanKey)
+                        .build();
+                ResponseBytes<GetObjectResponse> respBytes = client.getObjectAsBytes(getReq);
+
+                String baseName = cleanKey.contains("/")
+                        ? cleanKey.substring(cleanKey.lastIndexOf('/') + 1)
+                        : cleanKey;
+                String entryName = baseName;
+                int counter = 1;
+                while (usedEntryNames.contains(entryName)) {
+                    int dot = baseName.lastIndexOf('.');
+                    if (dot > 0) {
+                        entryName = baseName.substring(0, dot) + "_" + counter + baseName.substring(dot);
+                    } else {
+                        entryName = baseName + "_" + counter;
+                    }
+                    counter++;
+                }
+                usedEntryNames.add(entryName);
+
+                zos.putNextEntry(new ZipEntry(entryName));
+                zos.write(respBytes.asByteArray());
+                zos.closeEntry();
+            }
+            zos.finish();
+        }
+    }
+
+    private String resolveUniqueKey(S3Client client, String bucket, String folder, String fileName) {
+        String candidate = folder + fileName;
+        if (!objectExists(client, bucket, candidate)) {
+            return candidate;
+        }
+        String suffix = TS_SUFFIX_FMT.format(Instant.now());
+        int dot = fileName.lastIndexOf('.');
+        String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        String ext = dot > 0 ? fileName.substring(dot) : "";
+
+        candidate = folder + stem + "_" + suffix + ext;
+        int seq = 1;
+        while (objectExists(client, bucket, candidate) && seq < 50) {
+            candidate = folder + stem + "_" + suffix + "_" + seq + ext;
+            seq++;
+        }
+        return candidate;
+    }
+
+    private boolean objectExists(S3Client client, String bucket, String key) {
+        try {
+            client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build());
+            return true;
+        } catch (NoSuchKeyException e) {
+            return false;
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) return false;
+            throw e;
+        }
+    }
+
+    public static String normalizeFolderPrefix(String folder) {
+        if (folder == null) return "";
+        String cleaned = folder.trim().replace("\\", "/");
+        cleaned = cleaned.replaceAll("^/+", "").replaceAll("/+$", "");
+        if (cleaned.isEmpty() || cleaned.contains("..")) {
+            return "";
+        }
+        return cleaned + "/";
+    }
+
+    public static String sanitizeFileName(String rawFileName) {
+        String name = rawFileName == null ? "" : rawFileName.trim().replace("\\", "/");
+        if (name.contains("/")) {
+            name = name.substring(name.lastIndexOf('/') + 1);
+        }
+        name = name.replaceAll("[\\r\\n]", "").replace("..", "");
+        if (name.isEmpty()) {
+            name = "image_" + TS_SUFFIX_FMT.format(Instant.now()) + ".png";
+        }
+        return name;
+    }
+
+    public static String guessContentType(String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        String ext = dot >= 0 && dot < fileName.length() - 1
+                ? fileName.substring(dot + 1).toLowerCase(Locale.ROOT)
+                : "";
+        return switch (ext) {
+            case "jpg", "jpeg", "jfif" -> "image/jpeg";
+            case "png" -> "image/png";
+            case "gif" -> "image/gif";
+            case "webp" -> "image/webp";
+            case "bmp" -> "image/bmp";
+            case "svg" -> "image/svg+xml";
+            case "avif" -> "image/avif";
+            case "heic" -> "image/heic";
+            default -> "application/octet-stream";
+        };
     }
 
     private String presignGetUrl(S3Presigner presigner, String bucket, String key) {
