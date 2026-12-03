@@ -23,6 +23,8 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
@@ -52,6 +54,7 @@ public class TelegramWatcherService {
     private final Map<String, Thread> pgListenerThreads = new ConcurrentHashMap<>();
     private final Map<String, Connection> pgListenerConnections = new ConcurrentHashMap<>();
     private final Map<String, DataSource> pgListenerDataSources = new ConcurrentHashMap<>();
+    private final Map<String, ExecutorService> pgDispatchQueues = new ConcurrentHashMap<>();
 
     @Autowired
     public TelegramWatcherService(TaskScheduler taskScheduler,
@@ -93,6 +96,8 @@ public class TelegramWatcherService {
     public void shutdown() {
         new ArrayList<>(pollingTasks.keySet()).forEach(this::unregisterWatcher);
         new ArrayList<>(pgListenerFlags.keySet()).forEach(this::unregisterWatcher);
+        pgDispatchQueues.values().forEach(ExecutorService::shutdownNow);
+        pgDispatchQueues.clear();
     }
 
     public synchronized void registerWatcher(TelegramWatcher w) {
@@ -320,18 +325,34 @@ public class TelegramWatcherService {
                                 }
                             }
                             if (!batchRows.isEmpty()) {
-                                TelegramWatcher latest = watcherRepository.findById(watcherId);
-                                if (latest != null && latest.isActive()) {
-                                    List<Map<String, Object>> resolvedRows = enrichRowsFromViewQuery(latest, batchRows);
-                                    if (!resolvedRows.isEmpty()) {
-                                        Map<String, Object> res = processRows(latest, resolvedRows, null);
-                                        int sent = ((Number) res.getOrDefault("messagesSent", 0)).intValue();
-                                        int failed = ((Number) res.getOrDefault("messagesFailed", 0)).intValue();
-                                        watcherRepository.updateRuntimeState(watcherId, null, sent,
-                                                failed == 0 ? "SUCCESS" : "PARTIAL",
-                                                String.format("PG NOTIFY (%s): %d sent, %d failed", channel, sent, failed));
+                                final List<Map<String, Object>> rowsSnapshot = new ArrayList<>(batchRows);
+                                ExecutorService queue = pgDispatchQueues.computeIfAbsent(
+                                        watcherId,
+                                        k -> Executors.newSingleThreadExecutor(r -> {
+                                            Thread t = new Thread(r, "tg-pg-dispatch-" + k);
+                                            t.setDaemon(true);
+                                            return t;
+                                        })
+                                );
+                                queue.submit(() -> {
+                                    try {
+                                        TelegramWatcher latest = watcherRepository.findById(watcherId);
+                                        if (latest != null && latest.isActive()) {
+                                            List<Map<String, Object>> resolvedRows = enrichRowsFromViewQuery(latest, rowsSnapshot);
+                                            if (!resolvedRows.isEmpty()) {
+                                                Map<String, Object> res = processRows(latest, resolvedRows, null);
+                                                int sent = ((Number) res.getOrDefault("messagesSent", 0)).intValue();
+                                                int failed = ((Number) res.getOrDefault("messagesFailed", 0)).intValue();
+                                                watcherRepository.updateRuntimeState(watcherId, null, sent,
+                                                        failed == 0 ? "SUCCESS" : "PARTIAL",
+                                                        String.format("PG NOTIFY (%s): %d sent, %d failed", channel, sent, failed));
+                                            }
+                                        }
+                                    } catch (Exception dispatchEx) {
+                                        logger.warn("PG_LISTEN_NOTIFY async dispatch error for watcher '{}': {}",
+                                                watcherId, dispatchEx.getMessage());
                                     }
-                                }
+                                });
                             }
                         }
                     }

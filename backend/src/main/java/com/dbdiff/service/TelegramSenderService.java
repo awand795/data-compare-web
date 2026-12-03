@@ -2,6 +2,7 @@ package com.dbdiff.service;
 
 import com.dbdiff.model.*;
 import com.dbdiff.repository.*;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +13,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
 import javax.sql.DataSource;
@@ -20,6 +23,10 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,6 +35,23 @@ public class TelegramSenderService {
 
     private static final Logger logger = LoggerFactory.getLogger(TelegramSenderService.class);
     private static final int MAX_TELEGRAM_MSG_LEN = 4000; // Safety limit below 4096
+    private static final long BOT_MIN_INTERVAL_MS = 40L; // ~25 msg/sec global per bot (below 30/sec limit)
+    private static final long PRIVATE_CHAT_MIN_INTERVAL_MS = 1050L; // ~1 msg/sec per private chat
+    private static final int GROUP_MAX_PER_MINUTE = 18; // Safety below Telegram's 20 msg/min per group
+    private static final long GROUP_WINDOW_MS = 60_000L;
+    private static final long GROUP_MIN_SPACING_MS = 350L;
+
+    private final Map<String, Object> botRateLocks = new ConcurrentHashMap<>();
+    private final Map<String, Long> botNextAllowedMs = new ConcurrentHashMap<>();
+    private final Map<String, Object> chatRateLocks = new ConcurrentHashMap<>();
+    private final Map<String, Long> chatNextAllowedMs = new ConcurrentHashMap<>();
+    private final Map<String, Deque<Long>> groupWindowTimestamps = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService delayedRetryScheduler = Executors.newScheduledThreadPool(2, r -> {
+        Thread t = new Thread(r, "tg-delayed-retry");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final long[] DELAYED_RETRY_MINUTES = {1L, 3L, 5L};
 
     private final TelegramBotConfigRepository botConfigRepository;
     private final TelegramContactRepository contactRepository;
@@ -844,9 +868,126 @@ public class TelegramSenderService {
         return response;
     }
 
+    private void acquireRateLimitPermit(String botToken, String chatId) {
+        // 1. Per-chat throttling (private: ~1/sec; group/channel: ~18/min sliding window)
+        String chatKey = botToken + ":" + chatId;
+        Object chatLock = chatRateLocks.computeIfAbsent(chatKey, k -> new Object());
+        boolean isGroupChat = chatId.startsWith("-");
+        synchronized (chatLock) {
+            long now = System.currentTimeMillis();
+            if (isGroupChat) {
+                Deque<Long> window = groupWindowTimestamps.computeIfAbsent(chatKey, k -> new ArrayDeque<>());
+                while (!window.isEmpty() && (now - window.peekFirst()) >= GROUP_WINDOW_MS) {
+                    window.pollFirst();
+                }
+                if (window.size() >= GROUP_MAX_PER_MINUTE) {
+                    long waitMs = GROUP_WINDOW_MS - (now - window.peekFirst()) + 150L;
+                    if (waitMs > 0) {
+                        sleepQuietly(waitMs);
+                        now = System.currentTimeMillis();
+                        while (!window.isEmpty() && (now - window.peekFirst()) >= GROUP_WINDOW_MS) {
+                            window.pollFirst();
+                        }
+                    }
+                }
+                long nextAllowed = chatNextAllowedMs.getOrDefault(chatKey, 0L);
+                if (nextAllowed > now) {
+                    sleepQuietly(nextAllowed - now);
+                    now = System.currentTimeMillis();
+                }
+                window.addLast(now);
+                chatNextAllowedMs.put(chatKey, now + GROUP_MIN_SPACING_MS);
+            } else {
+                long nextAllowed = chatNextAllowedMs.getOrDefault(chatKey, 0L);
+                if (nextAllowed > now) {
+                    sleepQuietly(nextAllowed - now);
+                    now = System.currentTimeMillis();
+                }
+                chatNextAllowedMs.put(chatKey, now + PRIVATE_CHAT_MIN_INTERVAL_MS);
+            }
+        }
+
+        // 2. Global per-bot throttling (~25 msg/sec)
+        Object botLock = botRateLocks.computeIfAbsent(botToken, k -> new Object());
+        synchronized (botLock) {
+            long now = System.currentTimeMillis();
+            long nextAllowed = botNextAllowedMs.getOrDefault(botToken, 0L);
+            if (nextAllowed > now) {
+                sleepQuietly(nextAllowed - now);
+                now = System.currentTimeMillis();
+            }
+            botNextAllowedMs.put(botToken, now + BOT_MIN_INTERVAL_MS);
+        }
+    }
+
+    private void pushBackChatCooldown(String botToken, String chatId, long waitMs) {
+        String chatKey = botToken + ":" + chatId;
+        long until = System.currentTimeMillis() + waitMs;
+        chatNextAllowedMs.merge(chatKey, until, Math::max);
+    }
+
+    private Long extractRetryAfterSeconds(String body) {
+        if (body == null || body.isEmpty()) return null;
+        try {
+            JsonNode root = objectMapper.readTree(body);
+            JsonNode retryNode = root.path("parameters").path("retry_after");
+            if (retryNode.isNumber() && retryNode.asLong() > 0) {
+                return retryNode.asLong();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private void sleepQuietly(long ms) {
+        if (ms <= 0) return;
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private enum SendOutcome { SENT, RETRYABLE_FAILURE, PERMANENT_FAILURE }
+
     public boolean sendTelegramMessage(String botToken, String chatId, String message) {
+        SendOutcome outcome = sendTelegramMessageInternal(botToken, chatId, message, 5);
+        if (outcome == SendOutcome.SENT) {
+            return true;
+        }
+        if (outcome == SendOutcome.RETRYABLE_FAILURE) {
+            scheduleDelayedRetry(botToken, chatId, message, 0);
+        }
+        return false;
+    }
+
+    private void scheduleDelayedRetry(String botToken, String chatId, String message, int roundIdx) {
+        if (roundIdx >= DELAYED_RETRY_MINUTES.length) {
+            logger.error("Telegram delayed retry exhausted ({} rounds) for chat {}", DELAYED_RETRY_MINUTES.length, chatId);
+            return;
+        }
+        long delayMin = DELAYED_RETRY_MINUTES[roundIdx];
+        logger.warn("Scheduling Telegram delayed retry round {}/{} for chat {} in {} minute(s)...",
+                roundIdx + 1, DELAYED_RETRY_MINUTES.length, chatId, delayMin);
+        delayedRetryScheduler.schedule(() -> {
+            try {
+                SendOutcome res = sendTelegramMessageInternal(botToken, chatId, message, 3);
+                if (res == SendOutcome.SENT) {
+                    logger.info("Telegram delayed retry round {}/{} SUCCEEDED for chat {}",
+                            roundIdx + 1, DELAYED_RETRY_MINUTES.length, chatId);
+                } else if (res == SendOutcome.RETRYABLE_FAILURE) {
+                    scheduleDelayedRetry(botToken, chatId, message, roundIdx + 1);
+                }
+            } catch (Exception ex) {
+                logger.warn("Telegram delayed retry round {}/{} error for chat {}: {}",
+                        roundIdx + 1, DELAYED_RETRY_MINUTES.length, chatId, ex.getMessage());
+            }
+        }, delayMin, TimeUnit.MINUTES);
+    }
+
+    private SendOutcome sendTelegramMessageInternal(String botToken, String chatId, String message, int maxAttempts) {
         if (botToken == null || botToken.isEmpty() || chatId == null || chatId.isEmpty()) {
-            return false;
+            return SendOutcome.PERMANENT_FAILURE;
         }
         String url = String.format("https://api.telegram.org/bot%s/sendMessage", botToken);
         HttpHeaders headers = new HttpHeaders();
@@ -855,28 +996,77 @@ public class TelegramSenderService {
         // Detect if message is primarily HTML or Markdown
         boolean hasHtmlTags = message.contains("<b>") || message.contains("<i>") || message.contains("<code>") || message.contains("<pre>");
         String primaryParseMode = hasHtmlTags ? "HTML" : "Markdown";
+        boolean useParseMode = true;
 
-        try {
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            acquireRateLimitPermit(botToken, chatId);
+
             Map<String, Object> payload = new HashMap<>();
             payload.put("chat_id", chatId);
             payload.put("text", message);
-            payload.put("parse_mode", primaryParseMode);
+            if (useParseMode) {
+                payload.put("parse_mode", primaryParseMode);
+            }
 
-            restTemplate.postForEntity(url, new HttpEntity<>(payload, headers), String.class);
-            return true;
-        } catch (Exception e) {
-            // Fallback 1: If Markdown failed, try without parse_mode (pure plain text)
             try {
-                Map<String, Object> fallbackPayload = new HashMap<>();
-                fallbackPayload.put("chat_id", chatId);
-                fallbackPayload.put("text", message);
+                restTemplate.postForEntity(url, new HttpEntity<>(payload, headers), String.class);
+                return SendOutcome.SENT;
+            } catch (HttpStatusCodeException httpEx) {
+                int status = httpEx.getStatusCode().value();
+                String respBody = httpEx.getResponseBodyAsString();
 
-                restTemplate.postForEntity(url, new HttpEntity<>(fallbackPayload, headers), String.class);
-                return true;
-            } catch (Exception ex) {
-                logger.warn("Telegram sendMessage failed for chat {}: {}", chatId, ex.getMessage());
-                return false;
+                // 400 Bad Request: likely Markdown/HTML entity parsing error -> retry once as plain text
+                if (status == 400 && useParseMode) {
+                    useParseMode = false;
+                    logger.debug("Telegram 400 parse_mode fallback to plain text for chat {}", chatId);
+                    continue;
+                }
+
+                boolean isRateLimited = (status == 429);
+                boolean isTransientServer = (status == 500 || status == 502 || status == 503 || status == 504);
+
+                if (!isRateLimited && !isTransientServer) {
+                    logger.warn("Telegram sendMessage permanent failure for chat {} (HTTP {}): {}", chatId, status, respBody);
+                    return SendOutcome.PERMANENT_FAILURE;
+                }
+
+                if (attempt == maxAttempts) {
+                    logger.warn("Telegram sendMessage failed after {} attempts for chat {} (HTTP {}): {}",
+                            maxAttempts, chatId, status, respBody);
+                    return SendOutcome.RETRYABLE_FAILURE;
+                }
+
+                long waitMs;
+                if (isRateLimited) {
+                    Long retryAfterSec = extractRetryAfterSeconds(respBody);
+                    long baseWait = (retryAfterSec != null)
+                            ? (retryAfterSec * 1000L + 500L)
+                            : (2000L * (long) Math.pow(2, attempt - 1));
+                    waitMs = Math.min(baseWait + (long) (Math.random() * 400), 90_000L);
+                    pushBackChatCooldown(botToken, chatId, waitMs);
+                    logger.warn("Telegram API rate limited (HTTP 429) for chat {}. Retrying attempt {}/{} in {} ms...",
+                            chatId, attempt, maxAttempts, waitMs);
+                } else {
+                    waitMs = 1500L * (long) Math.pow(2, attempt - 1) + (long) (Math.random() * 400);
+                    logger.warn("Telegram API transient error (HTTP {}) for chat {}. Retrying attempt {}/{} in {} ms...",
+                            status, chatId, attempt, maxAttempts, waitMs);
+                }
+                sleepQuietly(waitMs);
+            } catch (ResourceAccessException netEx) {
+                if (attempt == maxAttempts) {
+                    logger.warn("Telegram sendMessage network error after {} attempts for chat {}: {}",
+                            maxAttempts, chatId, netEx.getMessage());
+                    return SendOutcome.RETRYABLE_FAILURE;
+                }
+                long waitMs = 1500L * (long) Math.pow(2, attempt - 1) + (long) (Math.random() * 400);
+                logger.warn("Telegram network timeout for chat {}. Retrying attempt {}/{} in {} ms...",
+                        chatId, attempt, maxAttempts, waitMs);
+                sleepQuietly(waitMs);
+            } catch (Exception e) {
+                logger.warn("Telegram sendMessage unexpected error for chat {}: {}", chatId, e.getMessage());
+                return SendOutcome.PERMANENT_FAILURE;
             }
         }
+        return SendOutcome.RETRYABLE_FAILURE;
     }
 }
