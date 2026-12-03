@@ -137,6 +137,21 @@ const getCurrentMonthYYYYMM = (): string => {
   return `${y}-${m}`;
 };
 
+const getTodayYYYYMMDD = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const formatShortDateLabel = (yyyyMmDd: string): string => {
+  if (!yyyyMmDd) return 'Semua Tanggal';
+  const parts = yyyyMmDd.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return yyyyMmDd;
+  return `${String(parts[2]).padStart(2, '0')} ${MONTH_SHORT_ID[parts[1] - 1]} ${parts[0]}`;
+};
+
 const formatBytes = (bytes: number): string => {
   if (!bytes || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB'];
@@ -289,6 +304,11 @@ export const S3GalleryView: React.FC = () => {
   const [pickerYear, setPickerYear] = useState<number>(() => new Date().getFullYear());
   const [pickerViewMode, setPickerViewMode] = useState<'months' | 'years'>('months');
   const monthPickerRef = useRef<HTMLDivElement | null>(null);
+  const [selectedDate, setSelectedDate] = useState<string>('');
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+  const [dateCalYear, setDateCalYear] = useState<number>(() => new Date().getFullYear());
+  const [dateCalMonth, setDateCalMonth] = useState<number>(() => new Date().getMonth());
+  const datePickerRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [folders, setFolders] = useState<S3FolderInfo[]>([]);
@@ -455,7 +475,7 @@ export const S3GalleryView: React.FC = () => {
     }
   };
 
-  const fetchObjects = async (append = false, token?: string | null) => {
+  const fetchObjects = async (append = false, token?: string | null, customMaxKeys = 200) => {
     if (!selectedProfileId || !selectedBucket) return;
     if (append) {
       setLoadingMore(true);
@@ -471,8 +491,9 @@ export const S3GalleryView: React.FC = () => {
         bucket: selectedBucket,
         prefix,
         month,
+        date: selectedDate,
         includeSubfolders: String(effectiveIncludeSubfolders),
-        maxKeys: '200',
+        maxKeys: String(customMaxKeys),
       });
       if (append && token) {
         params.set('continuationToken', token);
@@ -519,7 +540,7 @@ export const S3GalleryView: React.FC = () => {
       setNextToken(null);
       setBucketRegion('');
     }
-  }, [selectedProfileId, selectedBucket, prefix, month, showAllAtRoot]);
+  }, [selectedProfileId, selectedBucket, prefix, month, selectedDate, showAllAtRoot]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1048,15 +1069,18 @@ export const S3GalleryView: React.FC = () => {
   const activeLightboxItem = lightboxIndex !== null ? filteredItems[lightboxIndex] : null;
 
   useEffect(() => {
-    if (!isMonthPickerOpen) return;
+    if (!isMonthPickerOpen && !isDatePickerOpen) return;
     const handleClickOutside = (e: MouseEvent) => {
-      if (monthPickerRef.current && !monthPickerRef.current.contains(e.target as Node)) {
+      if (isMonthPickerOpen && monthPickerRef.current && !monthPickerRef.current.contains(e.target as Node)) {
         setIsMonthPickerOpen(false);
+      }
+      if (isDatePickerOpen && datePickerRef.current && !datePickerRef.current.contains(e.target as Node)) {
+        setIsDatePickerOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [isMonthPickerOpen]);
+  }, [isMonthPickerOpen, isDatePickerOpen]);
 
   useEffect(() => {
     if (lightboxIndex === null) return;
@@ -1416,6 +1440,7 @@ export const S3GalleryView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMonth(getCurrentMonthYYYYMM());
+                  setSelectedDate('');
                   setIsMonthPickerOpen(false);
                 }}
                 className={clsx(
@@ -1431,6 +1456,7 @@ export const S3GalleryView: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setMonth('');
+                  setSelectedDate('');
                   setIsMonthPickerOpen(false);
                 }}
                 className={clsx(
@@ -1488,6 +1514,7 @@ export const S3GalleryView: React.FC = () => {
                             type="button"
                             onClick={() => {
                               setMonth(mVal);
+                              setSelectedDate('');
                               setIsMonthPickerOpen(false);
                             }}
                             className={clsx(
@@ -1541,6 +1568,7 @@ export const S3GalleryView: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setMonth('');
+                        setSelectedDate('');
                         setIsMonthPickerOpen(false);
                       }}
                       className="text-[11px] font-medium text-text-muted hover:text-text-main px-2 py-1 rounded hover:bg-bg-editor"
@@ -1551,11 +1579,155 @@ export const S3GalleryView: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setMonth(getCurrentMonthYYYYMM());
+                        setSelectedDate('');
                         setIsMonthPickerOpen(false);
                       }}
                       className="text-[11px] font-semibold text-blue-500 hover:text-blue-400 px-2 py-1 rounded hover:bg-blue-500/10"
                     >
                       Bulan Ini
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Separate Date Filter Picker */}
+            <div ref={datePickerRef} className="relative flex items-center gap-1 bg-bg-editor border border-border-main rounded-lg px-2 py-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isDatePickerOpen) {
+                    const base = selectedDate || (month ? `${month}-01` : getTodayYYYYMMDD());
+                    const [y, m] = base.split('-').map(Number);
+                    setDateCalYear(!isNaN(y) ? y : new Date().getFullYear());
+                    setDateCalMonth(!isNaN(m) ? m - 1 : new Date().getMonth());
+                  }
+                  setIsDatePickerOpen((v) => !v);
+                }}
+                className="flex items-center gap-1.5 text-xs font-medium text-text-main hover:text-amber-500 transition-colors"
+                title="Filter berdasarkan tanggal spesifik"
+              >
+                <Calendar className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="whitespace-nowrap">
+                  {selectedDate ? formatShortDateLabel(selectedDate) : 'Pilih Tanggal'}
+                </span>
+                <ChevronDown className={clsx('w-3.5 h-3.5 text-text-muted transition-transform', isDatePickerOpen && 'rotate-180')} />
+              </button>
+              {selectedDate && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate('')}
+                  title="Reset filter tanggal"
+                  className="text-text-muted hover:text-text-main pl-0.5"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+
+              {isDatePickerOpen && (
+                <div className="absolute right-0 top-full mt-2 w-72 bg-bg-panel border border-border-main rounded-xl shadow-2xl p-3 z-50">
+                  <div className="flex items-center justify-between mb-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (dateCalMonth === 0) {
+                          setDateCalMonth(11);
+                          setDateCalYear((y) => y - 1);
+                        } else {
+                          setDateCalMonth((m) => m - 1);
+                        }
+                      }}
+                      className="p-1 rounded-lg hover:bg-bg-editor text-text-muted hover:text-text-main"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="text-xs font-bold text-text-main">
+                      {MONTH_FULL_ID[dateCalMonth]} {dateCalYear}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (dateCalMonth === 11) {
+                          setDateCalMonth(0);
+                          setDateCalYear((y) => y + 1);
+                        } else {
+                          setDateCalMonth((m) => m + 1);
+                        }
+                      }}
+                      className="p-1 rounded-lg hover:bg-bg-editor text-text-muted hover:text-text-main"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-text-muted mb-1">
+                    {['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((d) => (
+                      <div key={d} className="py-1">{d}</div>
+                    ))}
+                  </div>
+
+                  <div className="grid grid-cols-7 gap-1 text-center">
+                    {(() => {
+                      const firstDay = new Date(dateCalYear, dateCalMonth, 1).getDay();
+                      const offset = (firstDay + 6) % 7; // Monday = 0
+                      const daysInMonth = new Date(dateCalYear, dateCalMonth + 1, 0).getDate();
+                      const cells: React.ReactNode[] = [];
+                      for (let i = 0; i < offset; i++) {
+                        cells.push(<div key={`empty-${i}`} />);
+                      }
+                      const todayStr = getTodayYYYYMMDD();
+                      for (let day = 1; day <= daysInMonth; day++) {
+                        const dateStr = `${dateCalYear}-${String(dateCalMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                        const isSel = selectedDate === dateStr;
+                        const isToday = todayStr === dateStr;
+                        cells.push(
+                          <button
+                            key={dateStr}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(dateStr);
+                              setMonth(dateStr.slice(0, 7));
+                              setIsDatePickerOpen(false);
+                            }}
+                            className={clsx(
+                              'py-1.5 rounded-lg text-xs transition-colors',
+                              isSel
+                                ? 'bg-amber-500 text-white font-bold shadow-xs'
+                                : isToday
+                                ? 'bg-blue-500/15 text-blue-500 font-semibold ring-1 ring-blue-500/40'
+                                : 'text-text-main hover:bg-bg-editor'
+                            )}
+                          >
+                            {day}
+                          </button>
+                        );
+                      }
+                      return cells;
+                    })()}
+                  </div>
+
+                  <div className="mt-2.5 pt-2 border-t border-border-main flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate('');
+                        setIsDatePickerOpen(false);
+                      }}
+                      className="text-[11px] font-medium text-text-muted hover:text-text-main px-2 py-1 rounded hover:bg-bg-editor"
+                    >
+                      Semua Tanggal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = getTodayYYYYMMDD();
+                        setSelectedDate(t);
+                        setMonth(t.slice(0, 7));
+                        setIsDatePickerOpen(false);
+                      }}
+                      className="text-[11px] font-semibold text-amber-500 hover:text-amber-400 px-2 py-1 rounded hover:bg-amber-500/10"
+                    >
+                      Hari Ini
                     </button>
                   </div>
                 </div>
@@ -1858,6 +2030,43 @@ export const S3GalleryView: React.FC = () => {
                     </div>
                   )}
 
+                  {/* Quick Date Chip Bar */}
+                  {(groupedByDate.length > 0 || selectedDate) && (
+                    <div className="flex items-center gap-1.5 flex-wrap bg-bg-panel/60 border border-border-main/70 rounded-xl px-3 py-2">
+                      <span className="text-[11px] font-semibold text-text-muted uppercase tracking-wider mr-1 flex items-center gap-1">
+                        <Calendar className="w-3.5 h-3.5 text-amber-500" />
+                        Tanggal:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedDate('')}
+                        className={clsx(
+                          'px-2.5 py-1 rounded-lg text-xs font-medium transition-colors border',
+                          !selectedDate
+                            ? 'bg-blue-600 text-white border-blue-600 font-semibold shadow-xs'
+                            : 'bg-bg-editor border-border-main text-text-muted hover:text-text-main'
+                        )}
+                      >
+                        Semua Tanggal ({filteredItems.length})
+                      </button>
+                      {groupedByDate.map(([dk, gItems]) => (
+                        <button
+                          key={dk}
+                          type="button"
+                          onClick={() => setSelectedDate(selectedDate === dk ? '' : dk)}
+                          className={clsx(
+                            'px-2.5 py-1 rounded-lg text-xs font-medium transition-colors border',
+                            selectedDate === dk
+                              ? 'bg-amber-500 text-white border-amber-500 font-semibold shadow-xs'
+                              : 'bg-bg-editor border-border-main text-text-main hover:border-amber-500/50'
+                          )}
+                        >
+                          {formatShortDateLabel(dk)} ({gItems.length})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Empty state */}
                   {groupedByDate.length === 0 ? (
                 <div className="border border-dashed border-border-main rounded-2xl py-16 px-4 text-center bg-bg-panel/40">
@@ -1987,14 +2196,22 @@ export const S3GalleryView: React.FC = () => {
 
               {/* Load More Pagination */}
               {isTruncated && nextToken && (
-                <div className="flex justify-center pt-2 pb-6">
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-2 pb-6">
                   <button
-                    onClick={() => fetchObjects(true, nextToken)}
+                    onClick={() => fetchObjects(true, nextToken, 200)}
                     disabled={loadingMore}
                     className="flex items-center gap-2 px-5 py-2 rounded-lg bg-bg-panel border border-border-main hover:border-blue-500 text-xs font-semibold transition-colors disabled:opacity-50"
                   >
                     {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{loadingMore ? 'Memuat...' : 'Muat Lebih Banyak Foto'}</span>
+                    <span>{loadingMore ? 'Memuat...' : 'Muat Lebih Banyak (+200)'}</span>
+                  </button>
+                  <button
+                    onClick={() => fetchObjects(true, nextToken, 2000)}
+                    disabled={loadingMore}
+                    className="flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                  >
+                    {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Muat Semua (maks 2.000)</span>
                   </button>
                 </div>
               )}

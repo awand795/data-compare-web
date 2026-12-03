@@ -151,11 +151,25 @@ public class S3GalleryService {
             String continuationToken,
             int maxKeys
     ) {
+        return listGalleryObjects(profileId, bucket, prefix, month, "", includeSubfolders, continuationToken, maxKeys);
+    }
+
+    public Map<String, Object> listGalleryObjects(
+            String profileId,
+            String bucket,
+            String prefix,
+            String month,
+            String date,
+            boolean includeSubfolders,
+            String continuationToken,
+            int maxKeys
+    ) {
         S3Profile p = requireProfile(profileId);
         Region bucketRegion = resolveBucketRegion(p, bucket);
         String cleanPrefix = (prefix == null) ? "" : prefix.trim();
         String targetMonth = (month == null || month.trim().isEmpty()) ? "ALL" : month.trim();
-        int pageLimit = Math.min(Math.max(maxKeys, 50), 1000);
+        String targetDate = (date == null || date.trim().isEmpty()) ? "ALL" : date.trim();
+        int pageLimit = Math.min(Math.max(maxKeys, 50), 2000);
 
         List<Map<String, Object>> folders = new ArrayList<>();
         List<Map<String, Object>> items = new ArrayList<>();
@@ -214,7 +228,11 @@ public class S3GalleryService {
                         if (!isImageKey(key)) continue;
 
                         Instant lm = obj.lastModified();
-                        if (!"ALL".equalsIgnoreCase(targetMonth)) {
+                        if (!"ALL".equalsIgnoreCase(targetDate)) {
+                            if (lm == null) continue;
+                            String objDate = DATE_FMT.format(lm);
+                            if (!targetDate.equals(objDate)) continue;
+                        } else if (!"ALL".equalsIgnoreCase(targetMonth)) {
                             if (lm == null) continue;
                             String objMonth = MONTH_FMT.format(lm);
                             if (!targetMonth.equals(objMonth)) continue;
@@ -239,7 +257,7 @@ public class S3GalleryService {
                 currentToken = res.nextContinuationToken();
                 nextToken = isTruncated ? currentToken : null;
                 safetyLoops++;
-            } while (isTruncated && items.size() < pageLimit && safetyLoops < 15);
+            } while (isTruncated && items.size() < pageLimit && safetyLoops < 30);
         }
 
         // Sort newest first

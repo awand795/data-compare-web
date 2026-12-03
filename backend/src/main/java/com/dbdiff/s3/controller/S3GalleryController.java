@@ -114,13 +114,14 @@ public class S3GalleryController {
             @RequestParam String bucket,
             @RequestParam(required = false, defaultValue = "") String prefix,
             @RequestParam(required = false, defaultValue = "") String month,
+            @RequestParam(required = false, defaultValue = "") String date,
             @RequestParam(required = false, defaultValue = "false") boolean includeSubfolders,
             @RequestParam(required = false, defaultValue = "") String continuationToken,
             @RequestParam(required = false, defaultValue = "200") int maxKeys
     ) {
         try {
             return ResponseEntity.ok(galleryService.listGalleryObjects(
-                    profileId, bucket, prefix, month, includeSubfolders, continuationToken, maxKeys
+                    profileId, bucket, prefix, month, date, includeSubfolders, continuationToken, maxKeys
             ));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
