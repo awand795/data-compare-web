@@ -58,6 +58,7 @@ public class TelegramSenderService {
     private final TelegramLogRepository logRepository;
     private final ConnectionRepository connectionRepository;
     private final ConnectionManagerService connectionManagerService;
+    private final TelegramRedisQueueService redisQueueService;
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
@@ -66,12 +67,14 @@ public class TelegramSenderService {
                                  TelegramContactRepository contactRepository,
                                  TelegramLogRepository logRepository,
                                  ConnectionRepository connectionRepository,
-                                 ConnectionManagerService connectionManagerService) {
+                                 ConnectionManagerService connectionManagerService,
+                                 @Autowired(required = false) TelegramRedisQueueService redisQueueService) {
         this.botConfigRepository = botConfigRepository;
         this.contactRepository = contactRepository;
         this.logRepository = logRepository;
         this.connectionRepository = connectionRepository;
         this.connectionManagerService = connectionManagerService;
+        this.redisQueueService = redisQueueService;
         this.objectMapper = new ObjectMapper();
 
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
@@ -948,14 +951,24 @@ public class TelegramSenderService {
         }
     }
 
-    private enum SendOutcome { SENT, RETRYABLE_FAILURE, PERMANENT_FAILURE }
+    public enum SendOutcome { SENT, RETRYABLE_FAILURE, PERMANENT_FAILURE }
 
     public boolean sendTelegramMessage(String botToken, String chatId, String message) {
-        SendOutcome outcome = sendTelegramMessageInternal(botToken, chatId, message, 5);
+        SendOutcome outcome = sendTelegramMessageWithOutcome(botToken, chatId, message, 5);
         if (outcome == SendOutcome.SENT) {
             return true;
         }
         if (outcome == SendOutcome.RETRYABLE_FAILURE) {
+            if (redisQueueService != null && redisQueueService.isRedisAvailable()) {
+                Map<String, Object> task = new LinkedHashMap<>();
+                task.put("id", UUID.randomUUID().toString());
+                task.put("botToken", botToken);
+                task.put("chatId", chatId);
+                task.put("message", message);
+                if (redisQueueService.scheduleDelayedRetry(task, 1, DELAYED_RETRY_MINUTES[0] * 60_000L, "Rate limited / transient error")) {
+                    return false;
+                }
+            }
             scheduleDelayedRetry(botToken, chatId, message, 0);
         }
         return false;
@@ -971,7 +984,7 @@ public class TelegramSenderService {
                 roundIdx + 1, DELAYED_RETRY_MINUTES.length, chatId, delayMin);
         delayedRetryScheduler.schedule(() -> {
             try {
-                SendOutcome res = sendTelegramMessageInternal(botToken, chatId, message, 3);
+                SendOutcome res = sendTelegramMessageWithOutcome(botToken, chatId, message, 3);
                 if (res == SendOutcome.SENT) {
                     logger.info("Telegram delayed retry round {}/{} SUCCEEDED for chat {}",
                             roundIdx + 1, DELAYED_RETRY_MINUTES.length, chatId);
@@ -985,7 +998,7 @@ public class TelegramSenderService {
         }, delayMin, TimeUnit.MINUTES);
     }
 
-    private SendOutcome sendTelegramMessageInternal(String botToken, String chatId, String message, int maxAttempts) {
+    public SendOutcome sendTelegramMessageWithOutcome(String botToken, String chatId, String message, int maxAttempts) {
         if (botToken == null || botToken.isEmpty() || chatId == null || chatId.isEmpty()) {
             return SendOutcome.PERMANENT_FAILURE;
         }

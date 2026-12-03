@@ -46,6 +46,9 @@ public class TelegramWatcherService {
     private final ConnectionManagerService connectionManagerService;
     private final TelegramSenderService senderService;
 
+    @Autowired(required = false)
+    private TelegramRedisQueueService redisQueueService;
+
     @Value("${app.scheduling.enabled:true}")
     private boolean schedulingEnabled;
 
@@ -407,7 +410,28 @@ public class TelegramWatcherService {
                 continue;
             }
 
+            boolean useRedis = redisQueueService != null && redisQueueService.isRedisAvailable();
             for (RecipientTarget target : targets) {
+                if (useRedis) {
+                    boolean queued = redisQueueService.pushMessageTask(
+                            bot.getBotToken(),
+                            target.chatId,
+                            message,
+                            executionId,
+                            w.getId(),
+                            "[Watcher] " + w.getName(),
+                            bot.getId(),
+                            bot.getName(),
+                            w.getWatcherType(),
+                            target.recipientName,
+                            target.recipientPhone
+                    );
+                    if (queued) {
+                        sentCount++;
+                        rowSentAny = true;
+                        continue;
+                    }
+                }
                 boolean ok = senderService.sendTelegramMessage(bot.getBotToken(), target.chatId, message);
                 if (ok) {
                     sentCount++;
