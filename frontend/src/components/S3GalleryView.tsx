@@ -1058,7 +1058,21 @@ export const S3GalleryView: React.FC = () => {
 
   const copyTokenText = async (id: string, text: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.left = '-9999px';
+        textarea.style.top = '0';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (!ok) throw new Error('execCommand copy failed');
+      }
       setCopiedTokenId(id);
       setTimeout(() => setCopiedTokenId(null), 1500);
     } catch {
@@ -2877,6 +2891,7 @@ export const S3GalleryView: React.FC = () => {
 
               {/* Create / Edit Token Form */}
               <form
+                id="s3-token-form"
                 onSubmit={handleSaveToken}
                 className="bg-bg-editor/60 border border-border-main rounded-xl p-4 space-y-3"
               >
@@ -3073,7 +3088,7 @@ export const S3GalleryView: React.FC = () => {
                             </div>
 
                             <div className="flex items-center gap-2 flex-wrap">
-                              <code className="text-[11px] bg-bg-panel border border-border-main px-2 py-0.5 rounded font-mono text-text-main">
+                              <code className="text-[11px] bg-bg-panel border border-border-main px-2 py-0.5 rounded font-mono text-text-main select-all">
                                 {tok.token}
                               </code>
                               <button
@@ -3115,6 +3130,7 @@ export const S3GalleryView: React.FC = () => {
                                 setTokAllowDelete(tok.allowDelete);
                                 setTokActive(tok.active);
                                 loadBucketsForTokenProfile(tok.profileId);
+                                document.getElementById('s3-token-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                               }}
                               title="Edit Token"
                               className="p-1.5 rounded-lg hover:bg-bg-panel text-text-muted hover:text-text-main"
