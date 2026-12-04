@@ -333,11 +333,10 @@ export const S3GalleryView: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
-  // API & Token modal
+  // API & Token modal (Create form at top + separate Edit modal)
   const [isTokenModalOpen, setIsTokenModalOpen] = useState(false);
   const [tokens, setTokens] = useState<S3ApiToken[]>([]);
   const [loadingTokens, setLoadingTokens] = useState(false);
-  const [editingTokenId, setEditingTokenId] = useState<string | null>(null);
   const [tokName, setTokName] = useState('');
   const [tokProfileId, setTokProfileId] = useState('');
   const [tokBucket, setTokBucket] = useState('');
@@ -350,6 +349,19 @@ export const S3GalleryView: React.FC = () => {
   const [copiedTokenId, setCopiedTokenId] = useState<string | null>(null);
   const [showApiDocs, setShowApiDocs] = useState(false);
   const [tokProfileBuckets, setTokProfileBuckets] = useState<string[]>([]);
+
+  // Separate Edit Token modal state
+  const [editingToken, setEditingToken] = useState<S3ApiToken | null>(null);
+  const [editTokName, setEditTokName] = useState('');
+  const [editTokProfileId, setEditTokProfileId] = useState('');
+  const [editTokBucket, setEditTokBucket] = useState('');
+  const [editTokBasePrefix, setEditTokBasePrefix] = useState('');
+  const [editTokAllowGet, setEditTokAllowGet] = useState(true);
+  const [editTokAllowUpload, setEditTokAllowUpload] = useState(true);
+  const [editTokAllowDelete, setEditTokAllowDelete] = useState(true);
+  const [editTokActive, setEditTokActive] = useState(true);
+  const [editTokProfileBuckets, setEditTokProfileBuckets] = useState<string[]>([]);
+  const [savingEditToken, setSavingEditToken] = useState(false);
 
   // Lightbox
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -942,28 +954,29 @@ export const S3GalleryView: React.FC = () => {
     }
   };
 
+  const loadBucketsForProfileList = async (profId: string): Promise<string[]> => {
+    if (!profId) return [];
+    try {
+      const res = await fetch(`/api/s3/buckets?profileId=${encodeURIComponent(profId)}`);
+      if (res.ok) {
+        const list: S3BucketInfo[] = await res.json();
+        return list.map((b) => b.name);
+      }
+    } catch {}
+    return getSavedBucketsForProfile(profId);
+  };
+
   const loadBucketsForTokenProfile = async (profId: string) => {
     if (!profId) {
       setTokProfileBuckets([]);
       return;
     }
-    try {
-      const res = await fetch(`/api/s3/buckets?profileId=${encodeURIComponent(profId)}`);
-      if (res.ok) {
-        const list: S3BucketInfo[] = await res.json();
-        const names = list.map((b) => b.name);
-        setTokProfileBuckets(names);
-        if (!tokBucket && names.length > 0) setTokBucket(names[0]);
-      } else {
-        setTokProfileBuckets(getSavedBucketsForProfile(profId));
-      }
-    } catch {
-      setTokProfileBuckets(getSavedBucketsForProfile(profId));
-    }
+    const names = await loadBucketsForProfileList(profId);
+    setTokProfileBuckets(names);
+    if (!tokBucket && names.length > 0) setTokBucket(names[0]);
   };
 
   const resetTokenForm = () => {
-    setEditingTokenId(null);
     setTokName('');
     const defProf = selectedProfileId || profiles[0]?.id || '';
     setTokProfileId(defProf);
@@ -978,9 +991,24 @@ export const S3GalleryView: React.FC = () => {
 
   const openTokenModal = () => {
     resetTokenForm();
+    setEditingToken(null);
     setShowApiDocs(false);
     setIsTokenModalOpen(true);
     loadTokens();
+  };
+
+  const openEditTokenModal = async (tok: S3ApiToken) => {
+    setEditingToken(tok);
+    setEditTokName(tok.name);
+    setEditTokProfileId(tok.profileId);
+    setEditTokBucket(tok.bucket);
+    setEditTokBasePrefix(tok.basePrefix || '');
+    setEditTokAllowGet(tok.allowGet);
+    setEditTokAllowUpload(tok.allowUpload);
+    setEditTokAllowDelete(tok.allowDelete);
+    setEditTokActive(tok.active);
+    const names = await loadBucketsForProfileList(tok.profileId);
+    setEditTokProfileBuckets(names);
   };
 
   const handleSaveToken = async (e: React.FormEvent) => {
@@ -995,10 +1023,8 @@ export const S3GalleryView: React.FC = () => {
     }
     setSavingToken(true);
     try {
-      const url = editingTokenId ? `/api/s3/tokens/${editingTokenId}` : '/api/s3/tokens';
-      const method = editingTokenId ? 'PUT' : 'POST';
-      const res = await fetch(url, {
-        method,
+      const res = await fetch('/api/s3/tokens', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: tokName.trim(),
@@ -1015,7 +1041,7 @@ export const S3GalleryView: React.FC = () => {
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       addToast({
         type: 'success',
-        title: editingTokenId ? 'Token diperbarui' : 'Token API S3 dibuat',
+        title: 'Token API S3 dibuat',
         message: data.name,
       });
       resetTokenForm();
@@ -1024,6 +1050,49 @@ export const S3GalleryView: React.FC = () => {
       addToast({ type: 'error', title: 'Gagal menyimpan token', message: err.message });
     } finally {
       setSavingToken(false);
+    }
+  };
+
+  const handleUpdateToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingToken) return;
+    if (!editTokName.trim() || !editTokProfileId || !editTokBucket.trim()) {
+      addToast({
+        type: 'warning',
+        title: 'Lengkapi form token',
+        message: 'Nama token, Profile S3, dan Bucket wajib diisi.',
+      });
+      return;
+    }
+    setSavingEditToken(true);
+    try {
+      const res = await fetch(`/api/s3/tokens/${editingToken.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: editTokName.trim(),
+          profileId: editTokProfileId,
+          bucket: editTokBucket.trim(),
+          basePrefix: editTokBasePrefix.trim(),
+          allowGet: editTokAllowGet,
+          allowUpload: editTokAllowUpload,
+          allowDelete: editTokAllowDelete,
+          active: editTokActive,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      addToast({
+        type: 'success',
+        title: 'Token diperbarui',
+        message: data.name,
+      });
+      setEditingToken(null);
+      await loadTokens();
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal memperbarui token', message: err.message });
+    } finally {
+      setSavingEditToken(false);
     }
   };
 
@@ -1049,7 +1118,7 @@ export const S3GalleryView: React.FC = () => {
       const res = await fetch(`/api/s3/tokens/${tok.id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(await res.text());
       addToast({ type: 'success', title: 'Token dihapus', message: tok.name });
-      if (editingTokenId === tok.id) resetTokenForm();
+      if (editingToken?.id === tok.id) setEditingToken(null);
       await loadTokens();
     } catch (err: any) {
       addToast({ type: 'error', title: 'Gagal menghapus token', message: err.message });
@@ -2889,25 +2958,13 @@ export const S3GalleryView: React.FC = () => {
                 </div>
               )}
 
-              {/* Create / Edit Token Form */}
+              {/* Create New Token Form */}
               <form
-                id="s3-token-form"
                 onSubmit={handleSaveToken}
                 className="bg-bg-editor/60 border border-border-main rounded-xl p-4 space-y-3"
               >
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-text-main">
-                    {editingTokenId ? 'Edit Token API S3' : 'Buat Token API Baru'}
-                  </h4>
-                  {editingTokenId && (
-                    <button
-                      type="button"
-                      onClick={resetTokenForm}
-                      className="text-[11px] text-blue-500 hover:underline"
-                    >
-                      + Buat Baru
-                    </button>
-                  )}
+                  <h4 className="text-xs font-bold text-text-main">Buat Token API Baru</h4>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -3038,7 +3095,7 @@ export const S3GalleryView: React.FC = () => {
                     className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50"
                   >
                     {savingToken && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{editingTokenId ? 'Update Token' : 'Generate Token'}</span>
+                    <span>Generate Token</span>
                   </button>
                 </div>
               </form>
@@ -3119,19 +3176,7 @@ export const S3GalleryView: React.FC = () => {
                           <div className="flex items-center gap-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => {
-                                setEditingTokenId(tok.id);
-                                setTokName(tok.name);
-                                setTokProfileId(tok.profileId);
-                                setTokBucket(tok.bucket);
-                                setTokBasePrefix(tok.basePrefix || '');
-                                setTokAllowGet(tok.allowGet);
-                                setTokAllowUpload(tok.allowUpload);
-                                setTokAllowDelete(tok.allowDelete);
-                                setTokActive(tok.active);
-                                loadBucketsForTokenProfile(tok.profileId);
-                                document.getElementById('s3-token-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                              }}
+                              onClick={() => openEditTokenModal(tok)}
                               title="Edit Token"
                               className="p-1.5 rounded-lg hover:bg-bg-panel text-text-muted hover:text-text-main"
                             >
@@ -3161,6 +3206,197 @@ export const S3GalleryView: React.FC = () => {
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Separate Edit Token Modal */}
+      {editingToken && (
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-bg-panel border border-border-main rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-border-main flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-blue-500" />
+                <h3 className="text-sm font-bold text-text-main">Edit Token API S3</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingToken(null)}
+                className="p-1.5 rounded-lg hover:bg-bg-editor text-text-muted"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateToken} className="p-5 space-y-3.5">
+              {/* Token Value with Copy */}
+              <div className="bg-bg-editor/60 border border-border-main rounded-xl p-3 space-y-1.5">
+                <label className="block text-[11px] font-medium text-text-muted">
+                  API Key / Token
+                </label>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-[11px] bg-bg-panel border border-border-main px-2.5 py-1.5 rounded-lg font-mono text-text-main select-all truncate">
+                    {editingToken.token}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => copyTokenText(editingToken.id, editingToken.token)}
+                    className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-bg-panel border border-border-main hover:border-blue-500 text-text-main shrink-0"
+                  >
+                    {copiedTokenId === editingToken.id ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedTokenId === editingToken.id ? 'Tersalin' : 'Copy'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-text-muted mb-1">
+                    Nama Aplikasi / Token
+                  </label>
+                  <input
+                    type="text"
+                    value={editTokName}
+                    onChange={(e) => setEditTokName(e.target.value)}
+                    required
+                    className="w-full bg-bg-editor border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-text-muted mb-1">
+                    Profile S3
+                  </label>
+                  <select
+                    value={editTokProfileId}
+                    onChange={async (e) => {
+                      const pid = e.target.value;
+                      setEditTokProfileId(pid);
+                      setEditTokBucket('');
+                      const names = await loadBucketsForProfileList(pid);
+                      setEditTokProfileBuckets(names);
+                      if (names.length > 0) setEditTokBucket(names[0]);
+                    }}
+                    required
+                    className="w-full bg-bg-editor border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="">Pilih profile...</option>
+                    {profiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.region})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-text-muted mb-1">
+                    Bucket S3
+                  </label>
+                  {editTokProfileBuckets.length > 0 ? (
+                    <select
+                      value={editTokBucket}
+                      onChange={(e) => setEditTokBucket(e.target.value)}
+                      required
+                      className="w-full bg-bg-editor border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                    >
+                      <option value="">Pilih bucket...</option>
+                      {editTokProfileBuckets.map((b) => (
+                        <option key={b} value={b}>
+                          {b}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={editTokBucket}
+                      onChange={(e) => setEditTokBucket(e.target.value)}
+                      required
+                      className="w-full bg-bg-editor border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                    />
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-text-muted mb-1">
+                    Base Folder (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={editTokBasePrefix}
+                    onChange={(e) => setEditTokBasePrefix(e.target.value)}
+                    placeholder="Mis: erp-uploads/"
+                    className="w-full bg-bg-editor border border-border-main rounded-lg px-2.5 py-1.5 text-xs text-text-main focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs pt-1">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editTokAllowGet}
+                    onChange={(e) => setEditTokAllowGet(e.target.checked)}
+                    className="rounded border-border-main text-blue-600"
+                  />
+                  <span>Get (Base64)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editTokAllowUpload}
+                    onChange={(e) => setEditTokAllowUpload(e.target.checked)}
+                    className="rounded border-border-main text-blue-600"
+                  />
+                  <span>Upload (Base64)</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editTokAllowDelete}
+                    onChange={(e) => setEditTokAllowDelete(e.target.checked)}
+                    className="rounded border-border-main text-blue-600"
+                  />
+                  <span>Delete</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editTokActive}
+                    onChange={(e) => setEditTokActive(e.target.checked)}
+                    className="rounded border-border-main text-emerald-600"
+                  />
+                  <span>Aktif</span>
+                </label>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border-main">
+                <button
+                  type="button"
+                  onClick={() => setEditingToken(null)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-bg-editor border border-border-main text-text-main"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEditToken}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white disabled:opacity-50"
+                >
+                  {savingEditToken ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Check className="w-3.5 h-3.5" />
+                  )}
+                  <span>Simpan Perubahan</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
