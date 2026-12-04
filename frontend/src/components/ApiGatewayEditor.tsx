@@ -36,7 +36,7 @@ export interface GatewayRoute {
 }
 
 export interface GatewayConfig {
-  executionMode: 'SWITCH' | 'AGGREGATE';
+  executionMode: 'SWITCH' | 'AGGREGATE' | 'SEQUENTIAL';
   routes: GatewayRoute[];
   responseTemplate: string;
   responseScript: string;
@@ -79,7 +79,7 @@ export function parseGatewayConfig(raw?: string): GatewayConfig {
   try {
     const parsed = JSON.parse(raw);
     return {
-      executionMode: parsed.executionMode === 'AGGREGATE' ? 'AGGREGATE' : 'SWITCH',
+      executionMode: parsed.executionMode === 'AGGREGATE' ? 'AGGREGATE' : parsed.executionMode === 'SEQUENTIAL' ? 'SEQUENTIAL' : 'SWITCH',
       routes: Array.isArray(parsed.routes) && parsed.routes.length > 0
         ? parsed.routes.map((r: any, idx: number) => ({
             id: r.id || `route-${idx + 1}`,
@@ -300,6 +300,18 @@ export const ApiGatewayEditor: React.FC<ApiGatewayEditorProps> = ({
               )}
             >
               <Layers className="w-3 h-3" /> Merge / Aggregate
+            </button>
+            <button
+              type="button"
+              onClick={() => updateConfig({ ...config, executionMode: 'SEQUENTIAL' })}
+              className={clsx(
+                'px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer',
+                config.executionMode === 'SEQUENTIAL'
+                  ? 'bg-amber-600 text-white shadow-sm'
+                  : 'text-text-muted hover:text-text-main'
+              )}
+            >
+              <ArrowRight className="w-3 h-3" /> Sequential / Pipeline
             </button>
           </div>
 

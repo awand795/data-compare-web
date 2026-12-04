@@ -68,6 +68,9 @@ public class DynamicApiController {
     @Autowired
     private com.dbdiff.service.ApiGatewayService apiGatewayService;
 
+    @Autowired(required = false)
+    private com.dbdiff.service.ApiFileUploadService apiFileUploadService;
+
     @RequestMapping(value = "/**", method = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE})
     public void handleRequest(
             HttpServletRequest request,
@@ -563,6 +566,20 @@ public class DynamicApiController {
             allParams.putIfAbsent("sys_app_id", "");
             allParams.putIfAbsent("sys_role", "");
             allParams.putIfAbsent("sys_company_id", "");
+        }
+
+        // ── Process File / Base64 Upload to S3 Target if Configured ────────────
+        if (endpoint.isEnableFileUpload() && apiFileUploadService != null) {
+            try {
+                apiFileUploadService.processS3TargetIfEnabled(endpoint, allParams, uploadMetadata);
+            } catch (Exception upEx) {
+                sendJsonError(response, HttpStatus.BAD_REQUEST.value(), Map.of(
+                    "success", false,
+                    "error", "Upload Error",
+                    "message", upEx.getMessage() != null ? upEx.getMessage() : "Gagal memproses upload file."
+                ));
+                return;
+            }
         }
 
         // ── Auth Action: REFRESH_TOKEN ───────────────────────────────────────────

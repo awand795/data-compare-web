@@ -59,6 +59,10 @@ public class ApiEndpoint {
     private Integer imageQualityPercent = 80;
     private Integer imageMaxWidth = 1920;
     private Integer imageMaxHeight = 1920;
+    private String fileStorageTarget = "DATABASE"; // "DATABASE" or "S3"
+    private String s3TokenId;
+    private String s3Folder;
+    private String s3FileNameTemplate;
 
     // ── Scheduled Push (Spring Cron) & Failure Notification ──────────────────
     private boolean cronEnabled = false;
@@ -228,6 +232,18 @@ public class ApiEndpoint {
 
     public Integer getImageMaxHeight() { return imageMaxHeight != null && imageMaxHeight > 0 ? imageMaxHeight : 1920; }
     public void setImageMaxHeight(Integer imageMaxHeight) { this.imageMaxHeight = imageMaxHeight; }
+
+    public String getFileStorageTarget() { return fileStorageTarget != null && !fileStorageTarget.trim().isEmpty() ? fileStorageTarget.trim().toUpperCase() : "DATABASE"; }
+    public void setFileStorageTarget(String fileStorageTarget) { this.fileStorageTarget = fileStorageTarget; }
+
+    public String getS3TokenId() { return s3TokenId; }
+    public void setS3TokenId(String s3TokenId) { this.s3TokenId = s3TokenId; }
+
+    public String getS3Folder() { return s3Folder; }
+    public void setS3Folder(String s3Folder) { this.s3Folder = s3Folder; }
+
+    public String getS3FileNameTemplate() { return s3FileNameTemplate; }
+    public void setS3FileNameTemplate(String s3FileNameTemplate) { this.s3FileNameTemplate = s3FileNameTemplate; }
 
     public boolean isEnableEmailVerification() { return enableEmailVerification; }
     public void setEnableEmailVerification(boolean enableEmailVerification) { this.enableEmailVerification = enableEmailVerification; }

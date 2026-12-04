@@ -94,6 +94,10 @@ interface ApiEndpoint {
   imageQualityPercent?: number;
   imageMaxWidth?: number;
   imageMaxHeight?: number;
+  fileStorageTarget?: 'DATABASE' | 'S3';
+  s3TokenId?: string;
+  s3Folder?: string;
+  s3FileNameTemplate?: string;
 
   // Dynamic Email Verification Settings
   enableEmailVerification?: boolean;
@@ -259,6 +263,7 @@ export const ApiBuilderView: React.FC = () => {
   const [endpointTargets, setEndpointTargets] = useState<EndpointTarget[]>([]);
   const [isEndpointListModalOpen, setIsEndpointListModalOpen] = useState(false);
   const [channels, setChannels] = useState<any[]>([]);
+  const [s3Tokens, setS3Tokens] = useState<any[]>([]);
   const [isChannelModalOpen, setIsChannelModalOpen] = useState(false);
   const [isTgEnabled, setIsTgEnabled] = useState(false);
   const [selectedTgChannelId, setSelectedTgChannelId] = useState('');
@@ -295,6 +300,15 @@ export const ApiBuilderView: React.FC = () => {
       if (Array.isArray(res.data)) setChannels(res.data);
     } catch (e) {
       console.error('Failed to fetch notification channels', e);
+    }
+  };
+
+  const fetchS3Tokens = async () => {
+    try {
+      const res = await axios.get('/api/s3/tokens');
+      if (Array.isArray(res.data)) setS3Tokens(res.data);
+    } catch (e) {
+      console.error('Failed to fetch S3 tokens', e);
     }
   };
 
@@ -461,6 +475,7 @@ export const ApiBuilderView: React.FC = () => {
     fetchGroups();
     fetchEndpointTargets();
     fetchChannels();
+    fetchS3Tokens();
   }, []);
 
   // Track dirty state
@@ -639,6 +654,10 @@ export const ApiBuilderView: React.FC = () => {
       imageQualityPercent: 80,
       imageMaxWidth: 1920,
       imageMaxHeight: 1920,
+      fileStorageTarget: 'DATABASE',
+      s3TokenId: '',
+      s3Folder: '',
+      s3FileNameTemplate: '',
       enableEmailVerification: false,
       emailParam: 'email',
       verificationTokenColumn: 'email_verification_token',
@@ -5184,13 +5203,107 @@ export const ApiBuilderView: React.FC = () => {
 
                   {currentApi.enableFileUpload && (
                     <div className="space-y-4 pt-2">
-                      {/* Database Notice Card */}
-                      <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3 flex items-start gap-3">
-                        <Database className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                        <div className="text-xs text-emerald-200">
-                          <span className="font-bold text-emerald-300">Target Database: </span>
-                          File akan disimpan langsung ke tabel di koneksi <span className="font-bold underline text-white">{connections.find(c => c.id === currentApi.connectionId)?.name || currentApi.connectionId}</span> ({connections.find(c => c.id === currentApi.connectionId)?.type || 'RDBMS'}).
+                      {/* Storage Target Selector: DATABASE vs S3 */}
+                      <div className="bg-bg-main border border-border-main rounded-xl p-3.5 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[11px] font-bold text-text-muted uppercase tracking-wider block">
+                              Target Penyimpanan File
+                            </span>
+                            <span className="text-[10px] text-text-muted">
+                              Pilih apakah file disimpan langsung ke Database atau di-upload ke S3 terlebih dahulu
+                            </span>
+                          </div>
+                          <div className="flex items-center bg-bg-editor p-1 rounded-xl border border-border-main shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setCurrentApi({ ...currentApi, fileStorageTarget: 'DATABASE' })}
+                              className={clsx(
+                                'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                                (currentApi.fileStorageTarget || 'DATABASE') === 'DATABASE'
+                                  ? 'bg-emerald-600 text-white shadow-sm'
+                                  : 'text-text-muted hover:text-text-main'
+                              )}
+                            >
+                              Database (BYTEA / Base64)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCurrentApi({ ...currentApi, fileStorageTarget: 'S3' })}
+                              className={clsx(
+                                'px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer',
+                                currentApi.fileStorageTarget === 'S3'
+                                  ? 'bg-sky-600 text-white shadow-sm'
+                                  : 'text-text-muted hover:text-text-main'
+                              )}
+                            >
+                              Amazon S3 / Object Storage
+                            </button>
+                          </div>
                         </div>
+
+                        {(currentApi.fileStorageTarget || 'DATABASE') === 'DATABASE' ? (
+                          <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3 flex items-start gap-3">
+                            <Database className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                            <div className="text-xs text-emerald-200">
+                              <span className="font-bold text-emerald-300">Target Database: </span>
+                              File akan disimpan langsung ke tabel di koneksi <span className="font-bold underline text-white">{connections.find(c => c.id === currentApi.connectionId)?.name || currentApi.connectionId}</span> ({connections.find(c => c.id === currentApi.connectionId)?.type || 'RDBMS'}).
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="bg-sky-500/10 border border-sky-500/20 rounded-xl p-3.5 space-y-3">
+                            <div className="text-xs text-sky-200">
+                              <span className="font-bold text-sky-300">Target S3: </span>
+                              Base64/multipart akan dikompresi (bila aktif), di-upload ke S3 lewat token S3 Gallery, lalu parameter SQL otomatis diisi S3 key/nama file.
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                              <div>
+                                <label className="text-[11px] font-bold text-text-muted uppercase tracking-wider block mb-1">
+                                  S3 API Token / Bucket
+                                </label>
+                                <select
+                                  className="w-full bg-bg-editor border border-border-main focus:border-sky-500/60 rounded-xl px-3 py-2 text-xs outline-none text-text-main"
+                                  value={currentApi.s3TokenId || ''}
+                                  onChange={e => setCurrentApi({ ...currentApi, s3TokenId: e.target.value })}
+                                >
+                                  <option value="">-- Pilih S3 Token --</option>
+                                  {s3Tokens.filter((t: any) => t.active !== false).map((t: any) => (
+                                    <option key={t.id} value={t.id}>
+                                      {t.name} ({t.bucket}{t.basePrefix ? ` / ${t.basePrefix}` : ''})
+                                    </option>
+                                  ))}
+                                </select>
+                                <span className="text-[10px] text-text-muted mt-0.5 block">Kelola token di menu S3 Gallery -&gt; API Token</span>
+                              </div>
+                              <div>
+                                <label className="text-[11px] font-bold text-text-muted uppercase tracking-wider block mb-1">
+                                  Folder S3 (Dinamis)
+                                </label>
+                                <input
+                                  type="text"
+                                  className="w-full bg-bg-editor border border-border-main focus:border-sky-500/60 rounded-xl px-3 py-2 text-xs outline-none text-text-main font-mono"
+                                  value={currentApi.s3Folder || ''}
+                                  onChange={e => setCurrentApi({ ...currentApi, s3Folder: e.target.value })}
+                                  placeholder="kunjungan/{{kunjungan_id}}"
+                                />
+                                <span className="text-[10px] text-text-muted mt-0.5 block">Mendukung placeholder {'{{param}}'} dari request</span>
+                              </div>
+                              <div>
+                                <label className="text-[11px] font-bold text-text-muted uppercase tracking-wider block mb-1">
+                                  Template Nama File (Opsional)
+                                </label>
+                                <input
+                                  type="text"
+                                  className="w-full bg-bg-editor border border-border-main focus:border-sky-500/60 rounded-xl px-3 py-2 text-xs outline-none text-text-main font-mono"
+                                  value={currentApi.s3FileNameTemplate || ''}
+                                  onChange={e => setCurrentApi({ ...currentApi, s3FileNameTemplate: e.target.value })}
+                                  placeholder="{{jenis_event}}_{{sudut_pandang}}_{{timestamp}}.jpg"
+                                />
+                                <span className="text-[10px] text-text-muted mt-0.5 block">Mendukung {'{{param}}'}, {'{{timestamp}}'}, {'{{uuid}}'}</span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {/* Settings Grid */}
@@ -5315,7 +5428,9 @@ export const ApiBuilderView: React.FC = () => {
                             type="button"
                             onClick={() => {
                               const p = currentApi.fileParamName || 'foto';
-                              const sample = `INSERT INTO sch_erp_system.trm_foto (filename, foto_blob, foto_base64, mime_type, ukuran_bytes, created_at)\nVALUES (:${p}_name, :${p}, :${p}_base64, :${p}_mime, :${p}_size, NOW());`;
+                              const sample = currentApi.fileStorageTarget === 'S3'
+                                ? `INSERT INTO sch_pos.ms_foto (kunjungan_id, jenis_event, sudut_pandang, foto_data, created_at)\nVALUES (:kunjungan_id, :jenis_event, :sudut_pandang, :${p}_s3_url, NOW());`
+                                : `INSERT INTO sch_erp_system.trm_foto (filename, foto_blob, foto_base64, mime_type, ukuran_bytes, created_at)\nVALUES (:${p}_name, :${p}, :${p}_base64, :${p}_mime, :${p}_size, NOW());`;
                               setCurrentApi({...currentApi, sqlQuery: sample});
                             }}
                             className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 cursor-pointer"
@@ -5325,30 +5440,61 @@ export const ApiBuilderView: React.FC = () => {
                         </div>
 
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[10px] font-mono">
-                          <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
-                            <span className="text-emerald-400 font-bold block">:{currentApi.fileParamName || 'foto'}</span>
-                            <span className="text-text-muted">Binary byte[] (BYTEA / BLOB)</span>
-                          </div>
-                          <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
-                            <span className="text-cyan-400 font-bold block">:{currentApi.fileParamName || 'foto'}_base64</span>
-                            <span className="text-text-muted">String Base64 (TEXT)</span>
-                          </div>
-                          <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
-                            <span className="text-amber-400 font-bold block">:{currentApi.fileParamName || 'foto'}_name</span>
-                            <span className="text-text-muted">Nama File Asli (VARCHAR)</span>
-                          </div>
-                          <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
-                            <span className="text-purple-400 font-bold block">:{currentApi.fileParamName || 'foto'}_mime</span>
-                            <span className="text-text-muted">MIME Type (VARCHAR)</span>
-                          </div>
-                          <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
-                            <span className="text-blue-400 font-bold block">:{currentApi.fileParamName || 'foto'}_size</span>
-                            <span className="text-text-muted">Ukuran Bytes (BIGINT)</span>
-                          </div>
-                          <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
-                            <span className="text-rose-400 font-bold block">:{currentApi.fileParamName || 'foto'}_base64_data</span>
-                            <span className="text-text-muted">data:image/...;base64,...</span>
-                          </div>
+                          {currentApi.fileStorageTarget === 'S3' ? (
+                            <>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-sky-500/30">
+                                <span className="text-sky-400 font-bold block">:{currentApi.fileParamName || 'foto'}</span>
+                                <span className="text-text-muted">S3 Object Key (String)</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-sky-500/30">
+                                <span className="text-cyan-400 font-bold block">:{currentApi.fileParamName || 'foto'}_s3_key</span>
+                                <span className="text-text-muted">Full Key (folder/file.jpg)</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-sky-500/30">
+                                <span className="text-amber-400 font-bold block">:{currentApi.fileParamName || 'foto'}_s3_folder</span>
+                                <span className="text-text-muted">Folder S3 hasil resolve</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-sky-500/30">
+                                <span className="text-emerald-400 font-bold block">:{currentApi.fileParamName || 'foto'}_file_name</span>
+                                <span className="text-text-muted">Nama File di S3</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-sky-500/30">
+                                <span className="text-purple-400 font-bold block">:{currentApi.fileParamName || 'foto'}_s3_url</span>
+                                <span className="text-text-muted">Path /api/s3/v1/photo?...</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
+                                <span className="text-blue-400 font-bold block">:{currentApi.fileParamName || 'foto'}_size</span>
+                                <span className="text-text-muted">Ukuran Bytes (BIGINT)</span>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
+                                <span className="text-emerald-400 font-bold block">:{currentApi.fileParamName || 'foto'}</span>
+                                <span className="text-text-muted">Binary byte[] (BYTEA / BLOB)</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
+                                <span className="text-cyan-400 font-bold block">:{currentApi.fileParamName || 'foto'}_base64</span>
+                                <span className="text-text-muted">String Base64 (TEXT)</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
+                                <span className="text-amber-400 font-bold block">:{currentApi.fileParamName || 'foto'}_name</span>
+                                <span className="text-text-muted">Nama File Asli (VARCHAR)</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
+                                <span className="text-purple-400 font-bold block">:{currentApi.fileParamName || 'foto'}_mime</span>
+                                <span className="text-text-muted">MIME Type (VARCHAR)</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
+                                <span className="text-blue-400 font-bold block">:{currentApi.fileParamName || 'foto'}_size</span>
+                                <span className="text-text-muted">Ukuran Bytes (BIGINT)</span>
+                              </div>
+                              <div className="bg-bg-panel p-2 rounded-lg border border-border-main">
+                                <span className="text-rose-400 font-bold block">:{currentApi.fileParamName || 'foto'}_base64_data</span>
+                                <span className="text-text-muted">data:image/...;base64,...</span>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>

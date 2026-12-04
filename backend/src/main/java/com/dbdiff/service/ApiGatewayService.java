@@ -136,9 +136,39 @@ public class ApiGatewayService {
                 return result;
             }
 
-            // Execute selected routes (parallel in AGGREGATE if > 1, direct if 1)
+            // Execute selected routes (sequential in SEQUENTIAL, parallel in AGGREGATE if > 1, direct if 1)
             List<Map<String, Object>> routeExecOutputs = new ArrayList<>();
-            if (selectedRoutes.size() == 1) {
+            if ("SEQUENTIAL".equals(executionMode)) {
+                for (int idx = 0; idx < selectedRoutes.size(); idx++) {
+                    Map<String, Object> route = selectedRoutes.get(idx);
+                    Map<String, Object> execOut = executeSingleRoute(route, params);
+                    routeExecOutputs.add(execOut);
+
+                    boolean ok = Boolean.TRUE.equals(execOut.get("success"));
+                    String errorPolicy = str(execOut.get("errorPolicy"));
+                    if (errorPolicy.isEmpty()) errorPolicy = "FAIL_FAST";
+                    if (!ok && "FAIL_FAST".equalsIgnoreCase(errorPolicy)) {
+                        break;
+                    }
+
+                    if (ok) {
+                        Object transformed = execOut.get("transformed");
+                        String rKey = str(execOut.get("responseKey"));
+                        if (rKey.isEmpty()) rKey = "route_" + (idx + 1);
+                        params.put(rKey, transformed);
+                        params.put("prev", transformed);
+                        if (transformed instanceof Map<?, ?> tMap) {
+                            for (Map.Entry<?, ?> entry : tMap.entrySet()) {
+                                if (entry.getKey() != null) {
+                                    String ek = entry.getKey().toString();
+                                    params.put("prev_" + ek, entry.getValue());
+                                    params.putIfAbsent(ek, entry.getValue());
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (selectedRoutes.size() == 1) {
                 routeExecOutputs.add(executeSingleRoute(selectedRoutes.get(0), params));
             } else {
                 List<Future<Map<String, Object>>> futures = new ArrayList<>();

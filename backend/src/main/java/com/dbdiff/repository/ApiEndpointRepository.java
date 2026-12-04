@@ -66,7 +66,11 @@ public class ApiEndpointRepository {
                 "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS verification_success_url TEXT",
                 "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS verification_endpoint_path VARCHAR(255)",
                 "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS endpoint_type VARCHAR(30) DEFAULT 'DATABASE'",
-                "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS gateway_config TEXT"
+                "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS gateway_config TEXT",
+                "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS file_storage_target VARCHAR(30) DEFAULT 'DATABASE'",
+                "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS s3_token_id VARCHAR(100)",
+                "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS s3_folder TEXT",
+                "ALTER TABLE api_endpoints ADD COLUMN IF NOT EXISTS s3_file_name_template TEXT"
             };
             for (String sql : alterSqls) {
                 try {
@@ -201,6 +205,19 @@ public class ApiEndpointRepository {
                 int mh = rs.getInt("image_max_height");
                 if (!rs.wasNull()) api.setImageMaxHeight(mh);
             } catch (SQLException ignored) {}
+            try {
+                String fst = rs.getString("file_storage_target");
+                if (fst != null && !fst.trim().isEmpty()) api.setFileStorageTarget(fst);
+            } catch (SQLException ignored) {}
+            try {
+                api.setS3TokenId(rs.getString("s3_token_id"));
+            } catch (SQLException ignored) {}
+            try {
+                api.setS3Folder(rs.getString("s3_folder"));
+            } catch (SQLException ignored) {}
+            try {
+                api.setS3FileNameTemplate(rs.getString("s3_file_name_template"));
+            } catch (SQLException ignored) {}
 
             try {
                 api.setEnableEmailVerification(rs.getBoolean("enable_email_verification"));
@@ -270,8 +287,8 @@ public class ApiEndpointRepository {
         String groupName = (api.getGroupName() != null && !api.getGroupName().trim().isEmpty()) ? api.getGroupName().trim() : "General";
         try {
             return jdbcTemplate.update(
-                "INSERT INTO api_endpoints (id, name, method, endpoint_path, connection_id, sql_query, parameters, enable_pagination, is_public, allow_raw_sql, ip_allowlist, group_name, auth_token, required_app_id, cron_enabled, cron_expression, target_endpoint_id, target_url, target_method, target_headers, notification_channel_id, notify_on_success, notify_on_failure, success_message, validation_rules, auth_action, password_param, password_hash_column, token_ttl_minutes, refresh_token_ttl_days, security_mode, allowed_roles, enable_file_upload, file_param_name, allowed_extensions, max_file_size_mb, auto_compress_image, image_quality_percent, image_max_width, image_max_height, enable_email_verification, email_param, verification_token_column, verification_status_column, verification_user_table, verification_mail_from, verification_email_subject, verification_email_template, verification_success_url, verification_endpoint_path, endpoint_type, gateway_config, created_at, updated_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                "INSERT INTO api_endpoints (id, name, method, endpoint_path, connection_id, sql_query, parameters, enable_pagination, is_public, allow_raw_sql, ip_allowlist, group_name, auth_token, required_app_id, cron_enabled, cron_expression, target_endpoint_id, target_url, target_method, target_headers, notification_channel_id, notify_on_success, notify_on_failure, success_message, validation_rules, auth_action, password_param, password_hash_column, token_ttl_minutes, refresh_token_ttl_days, security_mode, allowed_roles, enable_file_upload, file_param_name, allowed_extensions, max_file_size_mb, auto_compress_image, image_quality_percent, image_max_width, image_max_height, enable_email_verification, email_param, verification_token_column, verification_status_column, verification_user_table, verification_mail_from, verification_email_subject, verification_email_template, verification_success_url, verification_endpoint_path, endpoint_type, gateway_config, file_storage_target, s3_token_id, s3_folder, s3_file_name_template, created_at, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
                 api.getId(), api.getName(), api.getMethod(), api.getEndpointPath(),
                 api.getConnectionId(), api.getSqlQuery(), api.getParameters(),
                 api.isEnablePagination(), api.isPublic(), api.isAllowRawSql(), api.getIpAllowlist(), groupName, api.getAuthToken(), api.getRequiredAppId(),
@@ -285,7 +302,8 @@ public class ApiEndpointRepository {
                 api.isEnableEmailVerification(), api.getEmailParam(), api.getVerificationTokenColumn(), api.getVerificationStatusColumn(),
                 api.getVerificationUserTable(), api.getVerificationMailFrom(), api.getVerificationEmailSubject(),
                 api.getVerificationEmailTemplate(), api.getVerificationSuccessUrl(), api.getVerificationEndpointPath(),
-                api.getEndpointType(), api.getGatewayConfig()
+                api.getEndpointType(), api.getGatewayConfig(),
+                api.getFileStorageTarget(), api.getS3TokenId(), api.getS3Folder(), api.getS3FileNameTemplate()
             );
         } catch (Exception e0) {
             try {
@@ -322,7 +340,7 @@ public class ApiEndpointRepository {
                 "cron_enabled = ?, cron_expression = ?, target_endpoint_id = ?, target_url = ?, target_method = ?, target_headers = ?, notification_channel_id = ?, " +
                 "notify_on_success = ?, notify_on_failure = ?, success_message = ?, validation_rules = ?, auth_action = ?, password_param = ?, password_hash_column = ?, token_ttl_minutes = ?, refresh_token_ttl_days = ?, security_mode = ?, allowed_roles = ?, " +
                 "enable_file_upload = ?, file_param_name = ?, allowed_extensions = ?, max_file_size_mb = ?, auto_compress_image = ?, image_quality_percent = ?, image_max_width = ?, image_max_height = ?, " +
-                "enable_email_verification = ?, email_param = ?, verification_token_column = ?, verification_status_column = ?, verification_user_table = ?, verification_mail_from = ?, verification_email_subject = ?, verification_email_template = ?, verification_success_url = ?, verification_endpoint_path = ?, endpoint_type = ?, gateway_config = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                "enable_email_verification = ?, email_param = ?, verification_token_column = ?, verification_status_column = ?, verification_user_table = ?, verification_mail_from = ?, verification_email_subject = ?, verification_email_template = ?, verification_success_url = ?, verification_endpoint_path = ?, endpoint_type = ?, gateway_config = ?, file_storage_target = ?, s3_token_id = ?, s3_folder = ?, s3_file_name_template = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                 api.getName(), api.getMethod(), api.getEndpointPath(), api.getConnectionId(),
                 api.getSqlQuery(), api.getParameters(), api.isEnablePagination(), api.isPublic(), api.isAllowRawSql(), api.getIpAllowlist(), groupName, api.getAuthToken(), api.getRequiredAppId(),
                 api.isCronEnabled(), api.getCronExpression(), api.getTargetEndpointId(), api.getTargetUrl(), api.getTargetMethod(), api.getTargetHeaders(), api.getNotificationChannelId(),
@@ -335,6 +353,7 @@ public class ApiEndpointRepository {
                 api.getVerificationUserTable(), api.getVerificationMailFrom(), api.getVerificationEmailSubject(),
                 api.getVerificationEmailTemplate(), api.getVerificationSuccessUrl(), api.getVerificationEndpointPath(),
                 api.getEndpointType(), api.getGatewayConfig(),
+                api.getFileStorageTarget(), api.getS3TokenId(), api.getS3Folder(), api.getS3FileNameTemplate(),
                 api.getId()
             );
         } catch (Exception e0) {

@@ -51,6 +51,9 @@ public class ApiEndpointController {
     private com.dbdiff.service.ApiGatewayService apiGatewayService;
 
     @Autowired(required = false)
+    private com.dbdiff.service.ApiFileUploadService apiFileUploadService;
+
+    @Autowired(required = false)
     private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     @Autowired(required = false)
@@ -160,6 +163,19 @@ public class ApiEndpointController {
         params.putIfAbsent("current_date", todayDate);
         params.putIfAbsent("sys_client_ip", "127.0.0.1");
         params.putIfAbsent("sys_user", "test-console");
+
+        // ── Process File / Base64 Upload to S3 Target in Test Console ──────────
+        if (endpoint.isEnableFileUpload() && apiFileUploadService != null) {
+            try {
+                apiFileUploadService.processS3TargetIfEnabled(endpoint, params, null);
+            } catch (Exception upEx) {
+                sendJsonError(response, 400, Map.of(
+                    "success", false,
+                    "error", upEx.getMessage() != null ? upEx.getMessage() : "Gagal memproses upload file."
+                ));
+                return;
+            }
+        }
 
         // ── Auth Action: REFRESH_TOKEN ───────────────────────────────────────────
         if ("REFRESH_TOKEN".equalsIgnoreCase(endpoint.getAuthAction())) {

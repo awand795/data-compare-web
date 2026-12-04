@@ -22,11 +22,19 @@ public class S3PublicApiController {
     private S3GalleryService galleryService;
 
     private S3ApiToken authenticate(String authorization, String apiKeyHeader) {
+        return authenticate(authorization, apiKeyHeader, null, null);
+    }
+
+    private S3ApiToken authenticate(String authorization, String apiKeyHeader, String queryToken, String queryApiKey) {
         String raw = null;
         if (authorization != null && authorization.trim().toLowerCase(Locale.ROOT).startsWith("bearer ")) {
             raw = authorization.trim().substring(7).trim();
         } else if (apiKeyHeader != null && !apiKeyHeader.trim().isEmpty()) {
             raw = apiKeyHeader.trim();
+        } else if (queryToken != null && !queryToken.trim().isEmpty()) {
+            raw = queryToken.trim();
+        } else if (queryApiKey != null && !queryApiKey.trim().isEmpty()) {
+            raw = queryApiKey.trim();
         }
         if (raw == null || raw.isEmpty()) {
             return null;
@@ -194,19 +202,24 @@ public class S3PublicApiController {
     }
 
     /**
-     * Get single photo as base64 by key or folder + fileName.
+     * Get single photo as base64 JSON or raw image bytes (for NetworkImage / <img>) by key or folder + fileName.
+     * Supports auth via Authorization / X-API-Key headers or ?token=... / ?api_key=... query params.
      */
     @GetMapping("/photo")
     public ResponseEntity<?> getSinglePhoto(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestHeader(value = "X-API-Key", required = false) String apiKey,
+            @RequestParam(required = false) String token,
+            @RequestParam(name = "api_key", required = false) String queryApiKey,
             @RequestParam(required = false) String key,
             @RequestParam(required = false, defaultValue = "") String folder,
-            @RequestParam(required = false) String fileName
+            @RequestParam(required = false) String fileName,
+            @RequestParam(required = false, defaultValue = "false") boolean raw,
+            @RequestParam(required = false, defaultValue = "") String format
     ) {
-        S3ApiToken token = authenticate(authorization, apiKey);
-        if (token == null) return unauthorized();
-        if (!token.isAllowGet()) return forbidden("get");
+        S3ApiToken s3Token = authenticate(authorization, apiKey, token, queryApiKey);
+        if (s3Token == null) return unauthorized();
+        if (!s3Token.isAllowGet()) return forbidden("get");
 
         try {
             if ((key == null || key.isBlank()) && (fileName == null || fileName.isBlank())) {
@@ -215,10 +228,26 @@ public class S3PublicApiController {
                         "error", "Parameter 'key' atau 'fileName' wajib diisi."
                 ));
             }
-            String resolvedKey = resolveKeyFromInput(token, key, folder, fileName);
+            String resolvedKey = resolveKeyFromInput(s3Token, key, folder, fileName);
             S3GalleryService.DownloadedObject obj = galleryService.downloadObject(
-                    token.getProfileId(), token.getBucket(), resolvedKey
+                    s3Token.getProfileId(), s3Token.getBucket(), resolvedKey
             );
+
+            boolean hasQueryToken = (token != null && !token.isBlank()) || (queryApiKey != null && !queryApiKey.isBlank());
+            boolean returnRawBytes = raw || (hasQueryToken && !"json".equalsIgnoreCase(format));
+            if (returnRawBytes) {
+                org.springframework.http.MediaType mediaType = org.springframework.http.MediaType.APPLICATION_OCTET_STREAM;
+                try {
+                    if (obj.contentType() != null && !obj.contentType().isBlank()) {
+                        mediaType = org.springframework.http.MediaType.parseMediaType(obj.contentType());
+                    }
+                } catch (Exception ignored) {}
+                return ResponseEntity.ok()
+                        .contentType(mediaType)
+                        .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "private, max-age=3600")
+                        .body(obj.bytes());
+            }
+
             Map<String, Object> resp = buildBase64PhotoResponse(obj);
             resp.put("success", true);
             return ResponseEntity.ok(resp);
