@@ -497,7 +497,7 @@ export const S3GalleryView: React.FC = () => {
     }
 
     try {
-      const effectiveIncludeSubfolders = prefix !== '' || showAllAtRoot;
+      const effectiveIncludeSubfolders = showAllAtRoot;
       const params = new URLSearchParams({
         profileId: selectedProfileId,
         bucket: selectedBucket,

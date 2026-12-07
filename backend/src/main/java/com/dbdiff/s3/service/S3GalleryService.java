@@ -167,6 +167,9 @@ public class S3GalleryService {
         S3Profile p = requireProfile(profileId);
         Region bucketRegion = resolveBucketRegion(p, bucket);
         String cleanPrefix = (prefix == null) ? "" : prefix.trim();
+        if (!cleanPrefix.isEmpty() && !cleanPrefix.endsWith("/")) {
+            cleanPrefix = cleanPrefix + "/";
+        }
         String targetMonth = (month == null || month.trim().isEmpty()) ? "ALL" : month.trim();
         String targetDate = (date == null || date.trim().isEmpty()) ? "ALL" : date.trim();
         int pageLimit = Math.min(Math.max(maxKeys, 50), 2000);
