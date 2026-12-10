@@ -164,6 +164,8 @@ interface S3ObjectsResponse {
   region: string;
   folders: S3FolderInfo[];
   items: S3GalleryItem[];
+  totalCount?: number;
+  dateCounts?: Record<string, number>;
   isTruncated: boolean;
   nextContinuationToken?: string | null;
 }
@@ -387,8 +389,11 @@ export const S3GalleryView: React.FC = () => {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
   const [loadingTreePrefixes, setLoadingTreePrefixes] = useState<Set<string>>(new Set());
   const [items, setItems] = useState<S3GalleryItem[]>([]);
+  const [totalCount, setTotalCount] = useState<number>(0);
+  const [dateCounts, setDateCounts] = useState<Record<string, number>>({});
   const [isTruncated, setIsTruncated] = useState(false);
   const [nextToken, setNextToken] = useState<string | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const [loadingObjects, setLoadingObjects] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [bucketRegion, setBucketRegion] = useState<string>('');
@@ -638,7 +643,7 @@ export const S3GalleryView: React.FC = () => {
     }
   };
 
-  const fetchObjects = async (append = false, token?: string | null, customMaxKeys = 10000) => {
+  const fetchObjects = async (append = false, token?: string | null, customMaxKeys = 1000) => {
     if (!selectedProfileId || !selectedBucket) return;
     if (append) {
       setLoadingMore(true);
@@ -647,6 +652,8 @@ export const S3GalleryView: React.FC = () => {
       setSelectedKeys(new Set());
       setFolders([]);
       setItems([]);
+      setTotalCount(0);
+      setDateCounts({});
     }
 
     try {
@@ -688,6 +695,8 @@ export const S3GalleryView: React.FC = () => {
           [prefix]: nextFolders,
         }));
         setItems(data.items || []);
+        setTotalCount(data.totalCount ?? (data.items ? data.items.length : 0));
+        setDateCounts(data.dateCounts || {});
       }
       setIsTruncated(Boolean(data.isTruncated));
       setNextToken(data.nextContinuationToken || null);
@@ -710,11 +719,29 @@ export const S3GalleryView: React.FC = () => {
     } else {
       setFolders([]);
       setItems([]);
+      setTotalCount(0);
+      setDateCounts({});
       setIsTruncated(false);
       setNextToken(null);
       setBucketRegion('');
     }
   }, [selectedProfileId, selectedBucket, prefix, month, selectedDate]);
+
+  // Infinite scroll: auto-load next 1,000 items when scrolling to bottom
+  useEffect(() => {
+    const el = loadMoreSentinelRef.current;
+    if (!el || !isTruncated || !nextToken || loadingMore || loadingObjects) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting && isTruncated && nextToken && !loadingMore) {
+          fetchObjects(true, nextToken, 1000);
+        }
+      },
+      { rootMargin: '250px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isTruncated, nextToken, loadingMore, loadingObjects]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -2585,7 +2612,7 @@ export const S3GalleryView: React.FC = () => {
                             : 'bg-bg-editor border-border-main text-text-muted hover:text-text-main'
                         )}
                       >
-                        Semua Tanggal ({filteredItems.length})
+                        Semua Tanggal ({searchQuery.trim() ? filteredItems.length : Math.max(totalCount, filteredItems.length)})
                       </button>
                       {groupedByDate.map(([dk, gItems]) => (
                         <button
@@ -2599,7 +2626,7 @@ export const S3GalleryView: React.FC = () => {
                               : 'bg-bg-editor border-border-main text-text-main hover:border-amber-500/50'
                           )}
                         >
-                          {formatShortDateLabel(dk)} ({gItems.length})
+                          {formatShortDateLabel(dk)} ({searchQuery.trim() ? gItems.length : (dateCounts[dk] ?? gItems.length)})
                         </button>
                       ))}
                     </div>
@@ -2632,7 +2659,7 @@ export const S3GalleryView: React.FC = () => {
                             {formatDateHeading(dateKey)}
                           </h3>
                           <span className="text-[11px] px-2 py-0.5 rounded-full bg-bg-panel border border-border-main text-text-muted">
-                            {groupItems.length} foto
+                            {searchQuery.trim() ? groupItems.length : (dateCounts[dateKey] ?? groupItems.length)} file
                           </span>
                           {groupSelectedCount > 0 && (
                             <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500 font-semibold">
@@ -2767,24 +2794,16 @@ export const S3GalleryView: React.FC = () => {
                 })
               )}
 
-              {/* Load More Pagination */}
+              {/* Load More Pagination + Infinite Scroll Sentinel */}
               {isTruncated && nextToken && (
-                <div className="flex flex-wrap items-center justify-center gap-3 pt-2 pb-6">
+                <div ref={loadMoreSentinelRef} className="flex flex-wrap items-center justify-center gap-3 pt-2 pb-6">
                   <button
                     onClick={() => fetchObjects(true, nextToken, 1000)}
                     disabled={loadingMore}
                     className="flex items-center gap-2 px-5 py-2 rounded-lg bg-bg-panel border border-border-main hover:border-blue-500 text-xs font-semibold transition-colors disabled:opacity-50"
                   >
                     {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{loadingMore ? 'Memuat...' : 'Muat Lebih Banyak (+1.000)'}</span>
-                  </button>
-                  <button
-                    onClick={() => fetchObjects(true, nextToken, 10000)}
-                    disabled={loadingMore}
-                    className="flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
-                  >
-                    {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Muat +10.000 Lagi</span>
+                    <span>{loadingMore ? 'Memuat...' : `Muat Lebih Banyak (${items.length.toLocaleString()} / ${Math.max(totalCount, items.length).toLocaleString()})`}</span>
                   </button>
                 </div>
               )}
