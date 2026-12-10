@@ -34,6 +34,9 @@ import {
   Code2,
   RotateCw,
   ImagePlus,
+  FileText,
+  FileSpreadsheet,
+  FolderUp,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppStore } from '../store/useAppStore';
@@ -79,11 +82,39 @@ interface S3FolderInfo {
 interface S3GalleryItem {
   key: string;
   fileName: string;
+  contentType?: string;
+  fileType?: string;
   size: number;
   lastModified: string;
   dateKey: string;
   url: string;
 }
+
+type S3FileKind = 'image' | 'pdf' | 'excel' | 'word';
+
+function getFileKind(fileNameOrKey: string, explicitType?: string): S3FileKind {
+  if (explicitType === 'pdf' || explicitType === 'excel' || explicitType === 'word' || explicitType === 'image') {
+    return explicitType;
+  }
+  const ext = fileNameOrKey.split('.').pop()?.toLowerCase() || '';
+  if (ext === 'pdf') return 'pdf';
+  if (ext === 'xls' || ext === 'xlsx' || ext === 'csv') return 'excel';
+  if (ext === 'doc' || ext === 'docx') return 'word';
+  return 'image';
+}
+
+const SUPPORTED_EXTS = new Set([
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'heic', 'jfif',
+  'pdf', 'xls', 'xlsx', 'csv', 'doc', 'docx',
+]);
+
+function isSupportedUploadFile(file: File): boolean {
+  const ext = file.name.split('.').pop()?.toLowerCase() || '';
+  return SUPPORTED_EXTS.has(ext) || file.type.startsWith('image/') || file.type === 'application/pdf';
+}
+
+const S3_UPLOAD_ACCEPT =
+  'image/*,.pdf,.xls,.xlsx,.csv,.doc,.docx,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
 interface S3ObjectsResponse {
   bucket: string;
@@ -298,7 +329,6 @@ export const S3GalleryView: React.FC = () => {
   const [loadingBuckets, setLoadingBuckets] = useState(false);
   const [selectedBucket, setSelectedBucket] = useState<string>('');
   const [prefix, setPrefix] = useState<string>('');
-  const [showAllAtRoot, setShowAllAtRoot] = useState<boolean>(false);
   const [month, setMonth] = useState<string>(getCurrentMonthYYYYMM());
   const [isMonthPickerOpen, setIsMonthPickerOpen] = useState(false);
   const [pickerYear, setPickerYear] = useState<number>(() => new Date().getFullYear());
@@ -312,6 +342,9 @@ export const S3GalleryView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [folders, setFolders] = useState<S3FolderInfo[]>([]);
+  const [treeChildren, setTreeChildren] = useState<Record<string, S3FolderInfo[]>>({});
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  const [loadingTreePrefixes, setLoadingTreePrefixes] = useState<Set<string>>(new Set());
   const [items, setItems] = useState<S3GalleryItem[]>([]);
   const [isTruncated, setIsTruncated] = useState(false);
   const [nextToken, setNextToken] = useState<string | null>(null);
@@ -328,10 +361,11 @@ export const S3GalleryView: React.FC = () => {
 
   // Upload modal
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false);
-  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [uploadFiles, setUploadFiles] = useState<{ file: File; relativePath: string }[]>([]);
   const [uploadSubfolder, setUploadSubfolder] = useState('');
   const [uploading, setUploading] = useState(false);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadFolderInputRef = useRef<HTMLInputElement | null>(null);
 
   // API & Token modal (Create form at top + separate Edit modal)
   const [isTokenModalOpen, setIsTokenModalOpen] = useState(false);
@@ -417,6 +451,8 @@ export const S3GalleryView: React.FC = () => {
       setSelectedBucket('');
       setPrefix('');
       setFolders([]);
+      setTreeChildren({});
+      setExpandedFolders(new Set());
       setItems([]);
       setSelectedKeys(new Set());
       setListBucketsRestricted(false);
@@ -434,6 +470,8 @@ export const S3GalleryView: React.FC = () => {
       setSelectedBucket('');
       setPrefix('');
       setFolders([]);
+      setTreeChildren({});
+      setExpandedFolders(new Set());
       setItems([]);
       setSelectedKeys(new Set());
       try {
@@ -487,6 +525,53 @@ export const S3GalleryView: React.FC = () => {
     }
   };
 
+  const fetchTreeFolderChildren = async (targetPrefix: string) => {
+    if (!selectedProfileId || !selectedBucket) return;
+    setLoadingTreePrefixes((prev) => {
+      const next = new Set(prev);
+      next.add(targetPrefix);
+      return next;
+    });
+    try {
+      const params = new URLSearchParams({
+        profileId: selectedProfileId,
+        bucket: selectedBucket,
+        prefix: targetPrefix,
+        month: 'ALL',
+        date: 'ALL',
+        includeSubfolders: 'false',
+        maxKeys: '50',
+      });
+      const res = await fetch(`/api/s3/objects?${params.toString()}`);
+      if (res.ok) {
+        const data: S3ObjectsResponse = await res.json();
+        setTreeChildren((prev) => ({
+          ...prev,
+          [targetPrefix]: data.folders || [],
+        }));
+      }
+    } finally {
+      setLoadingTreePrefixes((prev) => {
+        const next = new Set(prev);
+        next.delete(targetPrefix);
+        return next;
+      });
+    }
+  };
+
+  const toggleFolderExpand = async (folderPrefix: string) => {
+    const isExpanded = expandedFolders.has(folderPrefix);
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      if (isExpanded) next.delete(folderPrefix);
+      else next.add(folderPrefix);
+      return next;
+    });
+    if (!isExpanded && !(folderPrefix in treeChildren)) {
+      await fetchTreeFolderChildren(folderPrefix);
+    }
+  };
+
   const fetchObjects = async (append = false, token?: string | null, customMaxKeys = 200) => {
     if (!selectedProfileId || !selectedBucket) return;
     if (append) {
@@ -497,14 +582,13 @@ export const S3GalleryView: React.FC = () => {
     }
 
     try {
-      const effectiveIncludeSubfolders = showAllAtRoot;
       const params = new URLSearchParams({
         profileId: selectedProfileId,
         bucket: selectedBucket,
         prefix,
         month,
         date: selectedDate,
-        includeSubfolders: String(effectiveIncludeSubfolders),
+        includeSubfolders: 'false',
         maxKeys: String(customMaxKeys),
       });
       if (append && token) {
@@ -529,7 +613,12 @@ export const S3GalleryView: React.FC = () => {
           return merged;
         });
       } else {
-        setFolders(data.folders || []);
+        const nextFolders = data.folders || [];
+        setFolders(nextFolders);
+        setTreeChildren((prev) => ({
+          ...prev,
+          [prefix]: nextFolders,
+        }));
         setItems(data.items || []);
       }
       setIsTruncated(Boolean(data.isTruncated));
@@ -543,6 +632,11 @@ export const S3GalleryView: React.FC = () => {
   };
 
   useEffect(() => {
+    setTreeChildren({});
+    setExpandedFolders(new Set());
+  }, [selectedProfileId, selectedBucket]);
+
+  useEffect(() => {
     if (selectedProfileId && selectedBucket) {
       fetchObjects(false, null);
     } else {
@@ -552,7 +646,7 @@ export const S3GalleryView: React.FC = () => {
       setNextToken(null);
       setBucketRegion('');
     }
-  }, [selectedProfileId, selectedBucket, prefix, month, selectedDate, showAllAtRoot]);
+  }, [selectedProfileId, selectedBucket, prefix, month, selectedDate]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -901,6 +995,63 @@ export const S3GalleryView: React.FC = () => {
     setIsUploadModalOpen(true);
   };
 
+  const collectDroppedFiles = async (dt: DataTransfer): Promise<{ file: File; relativePath: string }[]> => {
+    const collected: { file: File; relativePath: string }[] = [];
+    const readEntry = async (entry: any, basePath: string): Promise<void> => {
+      if (!entry) return;
+      if (entry.isFile) {
+        await new Promise<void>((resolve) => {
+          entry.file(
+            (file: File) => {
+              if (isSupportedUploadFile(file)) {
+                collected.push({ file, relativePath: basePath ? `${basePath}/${file.name}` : file.name });
+              }
+              resolve();
+            },
+            () => resolve()
+          );
+        });
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const readAllBatch = async (): Promise<any[]> => {
+          const all: any[] = [];
+          while (true) {
+            const batch = await new Promise<any[]>((resolve) =>
+              reader.readEntries(
+                (entries: any[]) => resolve(entries || []),
+                () => resolve([])
+              )
+            );
+            if (batch.length === 0) break;
+            all.push(...batch);
+          }
+          return all;
+        };
+        const entries = await readAllBatch();
+        const nextBase = basePath ? `${basePath}/${entry.name}` : entry.name;
+        for (const child of entries) {
+          await readEntry(child, nextBase);
+        }
+      }
+    };
+
+    const dtItems = Array.from(dt.items || []);
+    const entries = dtItems.map((it) => (it as any).webkitGetAsEntry?.()).filter(Boolean);
+    if (entries.length > 0) {
+      for (const ent of entries) {
+        await readEntry(ent, '');
+      }
+    } else {
+      for (const f of Array.from(dt.files || [])) {
+        if (isSupportedUploadFile(f)) {
+          const rel = (f as any).webkitRelativePath || f.name;
+          collected.push({ file: f, relativePath: rel });
+        }
+      }
+    }
+    return collected;
+  };
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedProfileId || !selectedBucket || uploadFiles.length === 0) return;
@@ -911,8 +1062,9 @@ export const S3GalleryView: React.FC = () => {
       fd.append('bucket', selectedBucket);
       fd.append('prefix', uploadSubfolder.trim());
       fd.append('overwrite', 'false');
-      for (const f of uploadFiles) {
-        fd.append('files', f);
+      for (const item of uploadFiles) {
+        fd.append('files', item.file);
+        fd.append('relativePaths', item.relativePath);
       }
 
       const res = await fetch('/api/s3/objects/upload', {
@@ -924,16 +1076,17 @@ export const S3GalleryView: React.FC = () => {
 
       addToast({
         type: data.errors?.length ? 'warning' : 'success',
-        title: `${data.uploadedCount} foto berhasil diupload`,
+        title: `${data.uploadedCount} file berhasil diupload`,
         message: data.errors?.length
           ? `${data.errors.length} gagal: ${data.errors[0]?.message}`
           : `Ke ${selectedBucket}/${uploadSubfolder.trim()}`,
       });
       setIsUploadModalOpen(false);
       setUploadFiles([]);
+      setTreeChildren({});
       await fetchObjects(false, null);
     } catch (err: any) {
-      addToast({ type: 'error', title: 'Gagal upload foto', message: err.message });
+      addToast({ type: 'error', title: 'Gagal upload file', message: err.message });
     } finally {
       setUploading(false);
     }
@@ -1390,30 +1543,96 @@ export const S3GalleryView: React.FC = () => {
                   <span className="truncate">/ (Root)</span>
                 </button>
 
-                {loadingObjects ? (
-                  <div className="flex items-center gap-2 px-2 py-1.5 text-[11px] text-text-muted">
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                    <span>Memuat folder...</span>
-                  </div>
-                ) : folders.length === 0 ? (
-                  <p className="px-2 py-1 text-[11px] text-text-muted/80">
-                    Tidak ada subfolder di level ini.
-                  </p>
-                ) : (
-                  <div className="space-y-0.5">
-                    {folders.map((folder) => (
-                      <button
-                        key={folder.prefix}
-                        onClick={() => setPrefix(folder.prefix)}
-                        className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-text-main hover:bg-bg-editor transition-colors text-left"
-                        title={folder.prefix}
-                      >
-                        <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                        <span className="truncate">{folder.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                {(() => {
+                  const renderFolderTree = (parentPfx: string, depth: number): React.ReactNode => {
+                    const children = treeChildren[parentPfx] || (parentPfx === prefix ? folders : []);
+                    if (parentPfx === '' && loadingObjects && children.length === 0) {
+                      return (
+                        <div className="flex items-center gap-2 px-2 py-1.5 text-[11px] text-text-muted">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Memuat folder...</span>
+                        </div>
+                      );
+                    }
+                    if (parentPfx === '' && children.length === 0) {
+                      return (
+                        <p className="px-2 py-1 text-[11px] text-text-muted/80">
+                          Tidak ada subfolder di bucket ini.
+                        </p>
+                      );
+                    }
+                    if (children.length === 0) {
+                      return (
+                        <p
+                          style={{ paddingLeft: `${depth * 14 + 22}px` }}
+                          className="py-1 text-[10px] text-text-muted/70 italic"
+                        >
+                          (Tidak ada subfolder)
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="space-y-0.5">
+                        {children.map((folder) => {
+                          const isExpanded = expandedFolders.has(folder.prefix);
+                          const isLoadingNode = loadingTreePrefixes.has(folder.prefix);
+                          const isActive = prefix === folder.prefix;
+                          return (
+                            <div key={folder.prefix}>
+                              <div
+                                style={{ paddingLeft: `${depth * 14 + 4}px` }}
+                                className={clsx(
+                                  'w-full flex items-center gap-1 pr-2 py-1 rounded-lg text-xs transition-colors',
+                                  isActive
+                                    ? 'bg-amber-500/15 text-amber-500 font-semibold'
+                                    : 'text-text-main hover:bg-bg-editor'
+                                )}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleFolderExpand(folder.prefix);
+                                  }}
+                                  className="p-0.5 rounded hover:bg-bg-panel text-text-muted shrink-0"
+                                  title={isExpanded ? 'Tutup subfolder' : 'Expand subfolder'}
+                                >
+                                  {isLoadingNode ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : isExpanded ? (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPrefix(folder.prefix);
+                                    if (!expandedFolders.has(folder.prefix)) {
+                                      toggleFolderExpand(folder.prefix);
+                                    }
+                                  }}
+                                  className="flex-1 flex items-center gap-1.5 min-w-0 py-0.5 text-left"
+                                  title={folder.prefix}
+                                >
+                                  {isExpanded || isActive ? (
+                                    <FolderOpen className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                  ) : (
+                                    <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                                  )}
+                                  <span className="truncate">{folder.name}</span>
+                                </button>
+                              </div>
+                              {isExpanded && renderFolderTree(folder.prefix, depth + 1)}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  };
+                  return renderFolderTree('', 0);
+                })()}
               </div>
             )}
           </div>
@@ -2014,7 +2233,6 @@ export const S3GalleryView: React.FC = () => {
                           <button
                             key={b.name}
                             onClick={() => {
-                              setShowAllAtRoot(false);
                               setSelectedBucket(b.name);
                               setPrefix('');
                             }}
@@ -2044,8 +2262,8 @@ export const S3GalleryView: React.FC = () => {
             </div>
           ) : (
             <>
-              {/* Folder Selection View at Root (before picking a folder) or Quick Subfolder Strip */}
-              {prefix === '' && folders.length > 0 && !showAllAtRoot && groupedByDate.length === 0 ? (
+              {/* Folder Selection View at Root (when no files directly at Root) */}
+              {prefix === '' && folders.length > 0 && groupedByDate.length === 0 ? (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <div>
@@ -2054,25 +2272,16 @@ export const S3GalleryView: React.FC = () => {
                         <span>Pilih Folder di Bucket {selectedBucket}</span>
                       </h3>
                       <p className="text-xs text-text-muted mt-0.5">
-                        Klik salah satu folder untuk melihat foto di dalamnya (termasuk subfolder).
+                        Klik salah satu folder untuk melihat file yang ada tepat di dalam folder tersebut.
                       </p>
                     </div>
-                    <button
-                      onClick={() => setShowAllAtRoot(true)}
-                      className="text-xs font-medium px-3 py-1.5 rounded-lg border border-border-main bg-bg-panel hover:border-blue-500 text-text-muted hover:text-text-main transition-colors"
-                    >
-                      Tampilkan Semua Foto di Bucket
-                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
                     {folders.map((folder) => (
                       <button
                         key={folder.prefix}
-                        onClick={() => {
-                          setShowAllAtRoot(false);
-                          setPrefix(folder.prefix);
-                        }}
+                        onClick={() => setPrefix(folder.prefix)}
                         className="group flex items-center gap-3 p-3.5 rounded-xl bg-bg-panel border border-border-main hover:border-amber-500/60 hover:bg-amber-500/5 text-left transition-all shadow-xs"
                       >
                         <div className="w-9 h-9 rounded-lg bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
@@ -2100,10 +2309,7 @@ export const S3GalleryView: React.FC = () => {
                       {folders.map((folder) => (
                         <button
                           key={folder.prefix}
-                          onClick={() => {
-                            setShowAllAtRoot(false);
-                            setPrefix(folder.prefix);
-                          }}
+                          onClick={() => setPrefix(folder.prefix)}
                           className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-bg-panel border border-border-main hover:border-amber-500/60 hover:bg-amber-500/5 text-xs font-medium transition-colors"
                         >
                           <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
@@ -2155,12 +2361,12 @@ export const S3GalleryView: React.FC = () => {
                 <div className="border border-dashed border-border-main rounded-2xl py-16 px-4 text-center bg-bg-panel/40">
                   <Images className="w-10 h-10 text-text-muted/40 mx-auto mb-3" />
                   <p className="text-sm font-semibold text-text-main mb-1">
-                    Tidak ada gambar ditemukan
+                    Tidak ada file ditemukan
                   </p>
                   <p className="text-xs text-text-muted max-w-md mx-auto">
                     {month
-                      ? `Tidak ada file gambar pada bulan ${month} di lokasi ini. Coba pilih bulan lain atau klik "Semua".`
-                      : 'Tidak ada file gambar di folder ini.'}
+                      ? `Tidak ada file pada bulan ${month} di lokasi ini. Coba pilih bulan lain atau klik "Semua".`
+                      : 'Tidak ada file di folder ini.'}
                   </p>
                 </div>
               ) : (
@@ -2235,17 +2441,52 @@ export const S3GalleryView: React.FC = () => {
                                 )}
                               </button>
 
-                              {/* Image Preview */}
+                              {/* File / Image Preview */}
                               <div
                                 onClick={() => setLightboxIndex(globalIdx)}
                                 className="aspect-square bg-bg-editor cursor-pointer overflow-hidden relative"
                               >
-                                <img
-                                  src={item.url}
-                                  alt={item.fileName}
-                                  loading="lazy"
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                                />
+                                {(() => {
+                                  const kind = getFileKind(item.fileName, item.fileType);
+                                  if (kind === 'image') {
+                                    return (
+                                      <img
+                                        src={item.url}
+                                        alt={item.fileName}
+                                        loading="lazy"
+                                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                      />
+                                    );
+                                  }
+                                  if (kind === 'pdf') {
+                                    return (
+                                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-red-500/8 text-red-500 p-3">
+                                        <FileText className="w-11 h-11" />
+                                        <span className="px-2 py-0.5 rounded bg-red-500/15 text-[10px] font-bold tracking-wider">
+                                          PDF
+                                        </span>
+                                      </div>
+                                    );
+                                  }
+                                  if (kind === 'excel') {
+                                    return (
+                                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-emerald-500/8 text-emerald-500 p-3">
+                                        <FileSpreadsheet className="w-11 h-11" />
+                                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-[10px] font-bold tracking-wider uppercase">
+                                          {item.fileName.split('.').pop() || 'EXCEL'}
+                                        </span>
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-blue-500/8 text-blue-500 p-3">
+                                      <FileText className="w-11 h-11" />
+                                      <span className="px-2 py-0.5 rounded bg-blue-500/15 text-[10px] font-bold tracking-wider uppercase">
+                                        {item.fileName.split('.').pop() || 'WORD'}
+                                      </span>
+                                    </div>
+                                  );
+                                })()}
                               </div>
 
                               {/* Metadata footer */}
@@ -2712,12 +2953,63 @@ export const S3GalleryView: React.FC = () => {
               </button>
             )}
 
-            <img
-              src={activeLightboxItem.url}
-              alt={activeLightboxItem.fileName}
-              onClick={(e) => e.stopPropagation()}
-              className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
-            />
+            {(() => {
+              const kind = getFileKind(activeLightboxItem.fileName, activeLightboxItem.fileType);
+              if (kind === 'image') {
+                return (
+                  <img
+                    src={activeLightboxItem.url}
+                    alt={activeLightboxItem.fileName}
+                    onClick={(e) => e.stopPropagation()}
+                    className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
+                  />
+                );
+              }
+              if (kind === 'pdf') {
+                return (
+                  <iframe
+                    src={activeLightboxItem.url}
+                    title={activeLightboxItem.fileName}
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full h-full max-w-5xl rounded-lg bg-white shadow-2xl"
+                  />
+                );
+              }
+              return (
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-bg-panel border border-border-main rounded-2xl p-8 max-w-md w-full text-center space-y-4 shadow-2xl"
+                >
+                  <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center bg-bg-editor">
+                    {kind === 'excel' ? (
+                      <FileSpreadsheet className="w-9 h-9 text-emerald-500" />
+                    ) : (
+                      <FileText className="w-9 h-9 text-blue-500" />
+                    )}
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-text-main break-all">
+                      {activeLightboxItem.fileName}
+                    </p>
+                    <p className="text-xs text-text-muted mt-1">
+                      {formatBytes(activeLightboxItem.size)} • Dokumen{' '}
+                      {kind === 'excel' ? 'Excel' : 'Word'}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadSingle(activeLightboxItem)}
+                      disabled={downloading}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Download File</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             {lightboxIndex < filteredItems.length - 1 && (
               <button
@@ -2741,7 +3033,7 @@ export const S3GalleryView: React.FC = () => {
             <div className="px-5 py-3.5 border-b border-border-main flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ImagePlus className="w-4 h-4 text-blue-500" />
-                <h3 className="text-sm font-bold">Upload Foto ke S3</h3>
+                <h3 className="text-sm font-bold">Upload File / Folder ke S3</h3>
               </div>
               <button
                 onClick={() => setIsUploadModalOpen(false)}
@@ -2773,25 +3065,24 @@ export const S3GalleryView: React.FC = () => {
 
               <div
                 onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
+                onDrop={async (e) => {
                   e.preventDefault();
-                  const dropped = Array.from(e.dataTransfer.files || []).filter((f) =>
-                    f.type.startsWith('image/')
-                  );
+                  const dropped = await collectDroppedFiles(e.dataTransfer);
                   if (dropped.length > 0) {
                     setUploadFiles((prev) => [...prev, ...dropped]);
                   }
                 }}
-                onClick={() => uploadInputRef.current?.click()}
-                className="border-2 border-dashed border-border-main hover:border-blue-500/60 rounded-xl p-6 text-center cursor-pointer bg-bg-editor/40 transition-colors"
+                className="border-2 border-dashed border-border-main hover:border-blue-500/60 rounded-xl p-5 text-center bg-bg-editor/40 transition-colors space-y-3"
               >
                 <input
                   ref={uploadInputRef}
                   type="file"
-                  accept="image/*"
+                  accept={S3_UPLOAD_ACCEPT}
                   multiple
                   onChange={(e) => {
-                    const picked = Array.from(e.target.files || []);
+                    const picked = Array.from(e.target.files || [])
+                      .filter(isSupportedUploadFile)
+                      .map((f) => ({ file: f, relativePath: f.name }));
                     if (picked.length > 0) {
                       setUploadFiles((prev) => [...prev, ...picked]);
                     }
@@ -2799,25 +3090,61 @@ export const S3GalleryView: React.FC = () => {
                   }}
                   className="hidden"
                 />
-                <Upload className="w-7 h-7 text-blue-500 mx-auto mb-2" />
-                <p className="text-xs font-semibold text-text-main">
-                  Klik untuk pilih foto atau drag & drop ke sini
-                </p>
-                <p className="text-[11px] text-text-muted mt-1">
-                  Bisa pilih banyak foto sekaligus. Jika nama file sama, otomatis diberi timestamp agar tidak menimpa file lama.
+                <input
+                  ref={uploadFolderInputRef}
+                  type="file"
+                  multiple
+                  {...({ webkitdirectory: '', directory: '' } as any)}
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files || [])
+                      .filter(isSupportedUploadFile)
+                      .map((f) => ({
+                        file: f,
+                        relativePath: (f as any).webkitRelativePath || f.name,
+                      }));
+                    if (picked.length > 0) {
+                      setUploadFiles((prev) => [...prev, ...picked]);
+                    }
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <Upload className="w-7 h-7 text-blue-500 mx-auto" />
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => uploadInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold"
+                  >
+                    <ImagePlus className="w-3.5 h-3.5" />
+                    <span>Pilih File</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => uploadFolderInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold"
+                  >
+                    <FolderUp className="w-3.5 h-3.5" />
+                    <span>Pilih Folder</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  Mendukung Gambar, PDF, Excel (.xls/.xlsx/.csv), Word (.doc/.docx), atau drag &amp; drop folder langsung ke sini.
                 </p>
               </div>
 
               {uploadFiles.length > 0 && (
                 <div className="max-h-40 overflow-y-auto bg-bg-editor border border-border-main rounded-xl p-2 space-y-1">
-                  {uploadFiles.map((f, idx) => (
+                  {uploadFiles.map((item, idx) => (
                     <div
-                      key={`${f.name}-${idx}`}
+                      key={`${item.relativePath}-${idx}`}
                       className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg hover:bg-bg-panel text-xs"
                     >
-                      <span className="truncate font-medium text-text-main">{f.name}</span>
+                      <span className="truncate font-medium text-text-main" title={item.relativePath}>
+                        {item.relativePath}
+                      </span>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-[10px] text-text-muted">{formatBytes(f.size)}</span>
+                        <span className="text-[10px] text-text-muted">{formatBytes(item.file.size)}</span>
                         <button
                           type="button"
                           onClick={() =>
@@ -2909,20 +3236,24 @@ export const S3GalleryView: React.FC = () => {
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <div className="bg-bg-panel border border-border-main rounded-lg p-3 space-y-1.5">
-                      <p className="font-bold text-blue-500">1. Upload Foto (Multiple Base64)</p>
+                      <p className="font-bold text-blue-500">1. Upload File/Folder (JSON &amp; Multipart)</p>
                       <code className="block text-[11px] text-text-muted">
                         POST /api/s3/v1/upload
                       </code>
                       <pre className="text-[10px] bg-bg-editor p-2 rounded overflow-x-auto text-text-main">
-{`{
-  "folder": "invoice/2026",
+{`// JSON (gambar, PDF, Excel, Word + subfolder):
+{
+  "folder": "dokumen/2026",
   "files": [
     {
-      "fileName": "nota1.jpg",
-      "base64": "data:image/jpeg;base64,..."
+      "fileName": "nota1.pdf",
+      "relativePath": "sub/nota1.pdf",
+      "base64": "data:application/pdf;base64,..."
     }
   ]
-}`}
+}
+// atau multipart/form-data:
+// field: folder, files, relativePaths`}
                       </pre>
                     </div>
 
