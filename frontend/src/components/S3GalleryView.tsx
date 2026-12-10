@@ -460,6 +460,7 @@ export const S3GalleryView: React.FC = () => {
   const [syncSshUser, setSyncSshUser] = useState('');
   const [syncSshPass, setSyncSshPass] = useState('');
   const [syncSshKey, setSyncSshKey] = useState('');
+  const syncKeyFileInputRef = useRef<HTMLInputElement | null>(null);
   const [syncSourcePath, setSyncSourcePath] = useState('');
   const [syncAllowedExt, setSyncAllowedExt] = useState('');
   const [syncConcurrency, setSyncConcurrency] = useState('6');
@@ -4162,7 +4163,32 @@ export const S3GalleryView: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block text-text-muted mb-1">Private Key PEM (Opsional)</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-text-muted">Private Key PEM (Opsional)</label>
+                      <button
+                        type="button"
+                        onClick={() => syncKeyFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border-main bg-bg-panel hover:border-blue-500 text-[10px] font-semibold text-blue-500"
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>Upload .pem</span>
+                      </button>
+                      <input
+                        ref={syncKeyFileInputRef}
+                        type="file"
+                        accept=".pem,.key,.txt,*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (f) {
+                            const txt = await f.text();
+                            setSyncSshKey(txt);
+                            addToast({ type: 'success', title: `Key "${f.name}" dimuat` });
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
                     <textarea
                       rows={2}
                       value={syncSshKey}
