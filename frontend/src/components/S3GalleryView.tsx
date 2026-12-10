@@ -638,13 +638,15 @@ export const S3GalleryView: React.FC = () => {
     }
   };
 
-  const fetchObjects = async (append = false, token?: string | null, customMaxKeys = 200) => {
+  const fetchObjects = async (append = false, token?: string | null, customMaxKeys = 10000) => {
     if (!selectedProfileId || !selectedBucket) return;
     if (append) {
       setLoadingMore(true);
     } else {
       setLoadingObjects(true);
       setSelectedKeys(new Set());
+      setFolders([]);
+      setItems([]);
     }
 
     try {
@@ -1772,23 +1774,30 @@ export const S3GalleryView: React.FC = () => {
 
                 {(() => {
                   const renderFolderTree = (parentPfx: string, depth: number): React.ReactNode => {
-                    const children = treeChildren[parentPfx] || (parentPfx === prefix ? folders : []);
-                    if (parentPfx === '' && loadingObjects && children.length === 0) {
+                    if (depth > 15) return null;
+                    const children = treeChildren[parentPfx];
+                    const isLoadingThis =
+                      loadingTreePrefixes.has(parentPfx) ||
+                      (parentPfx === prefix && loadingObjects && !children);
+                    if (isLoadingThis) {
                       return (
-                        <div className="flex items-center gap-2 px-2 py-1.5 text-[11px] text-text-muted">
+                        <div
+                          style={{ paddingLeft: `${depth * 14 + 22}px` }}
+                          className="flex items-center gap-2 py-1 text-[11px] text-text-muted"
+                        >
                           <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Memuat folder...</span>
+                          <span>Memuat subfolder...</span>
                         </div>
                       );
                     }
-                    if (parentPfx === '' && children.length === 0) {
-                      return (
-                        <p className="px-2 py-1 text-[11px] text-text-muted/80">
-                          Tidak ada subfolder di bucket ini.
-                        </p>
-                      );
-                    }
-                    if (children.length === 0) {
+                    if (!children || children.length === 0) {
+                      if (parentPfx === '') {
+                        return (
+                          <p className="px-2 py-1 text-[11px] text-text-muted/80">
+                            Tidak ada subfolder di bucket ini.
+                          </p>
+                        );
+                      }
                       return (
                         <p
                           style={{ paddingLeft: `${depth * 14 + 22}px` }}
@@ -1800,7 +1809,9 @@ export const S3GalleryView: React.FC = () => {
                     }
                     return (
                       <div className="space-y-0.5">
-                        {children.map((folder) => {
+                        {children
+                          .filter((folder) => folder.prefix && folder.prefix !== parentPfx)
+                          .map((folder) => {
                           const isExpanded = expandedFolders.has(folder.prefix);
                           const isLoadingNode = loadingTreePrefixes.has(folder.prefix);
                           const isActive = prefix === folder.prefix;
@@ -2614,7 +2625,7 @@ export const S3GalleryView: React.FC = () => {
                   return (
                     <section key={dateKey} className="space-y-3">
                       {/* Date Group Header */}
-                      <div className="flex items-center justify-between sticky top-0 z-10 bg-bg-main/95 backdrop-blur-sm py-1.5 border-b border-border-main/60">
+                      <div className="flex items-center justify-between sticky -top-4 z-10 bg-bg-panel -mx-4 px-4 py-2 border-b border-border-main shadow-xs">
                         <div className="flex items-center gap-2">
                           <Calendar className="w-4 h-4 text-blue-500" />
                           <h3 className="text-xs sm:text-sm font-bold text-text-main">
@@ -2760,20 +2771,20 @@ export const S3GalleryView: React.FC = () => {
               {isTruncated && nextToken && (
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2 pb-6">
                   <button
-                    onClick={() => fetchObjects(true, nextToken, 200)}
+                    onClick={() => fetchObjects(true, nextToken, 1000)}
                     disabled={loadingMore}
                     className="flex items-center gap-2 px-5 py-2 rounded-lg bg-bg-panel border border-border-main hover:border-blue-500 text-xs font-semibold transition-colors disabled:opacity-50"
                   >
                     {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>{loadingMore ? 'Memuat...' : 'Muat Lebih Banyak (+200)'}</span>
+                    <span>{loadingMore ? 'Memuat...' : 'Muat Lebih Banyak (+1.000)'}</span>
                   </button>
                   <button
-                    onClick={() => fetchObjects(true, nextToken, 2000)}
+                    onClick={() => fetchObjects(true, nextToken, 10000)}
                     disabled={loadingMore}
                     className="flex items-center gap-2 px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors disabled:opacity-50"
                   >
                     {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Muat Semua (maks 2.000)</span>
+                    <span>Muat +10.000 Lagi</span>
                   </button>
                 </div>
               )}
