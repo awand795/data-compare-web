@@ -1,0 +1,61 @@
+services:
+  backend:
+    image: awandadarkotech/darkosync-backend-rust:latest
+    container_name: darkosync-backend-rust
+    restart: unless-stopped
+    network_mode: "host"
+    environment:
+      PORT: "${PORT:-8081}"
+      TZ: "Asia/Jakarta"
+      RUST_LOG: "${RUST_LOG:-darkosync_rust=info,tower_http=info}"
+      APP_SCHEDULING_ENABLED: "${APP_SCHEDULING_ENABLED:-true}"
+
+      # Metadata PostgreSQL (matches Spring Boot server .env)
+      DB_HOST: "${DB_HOST:-127.0.0.1}"
+      DB_PORT: "${DB_PORT:-8832}"
+      DB_NAME: "${DB_NAME:-data_setting_sync}"
+      DB_USER: "${DB_USER:-postgres}"
+      DB_PASSWORD: "${INTERNAL_DB_PASSWORD:-}"
+      DB_SCHEMA: "${DB_SCHEMA:-sch_sync}"
+      DATABASE_URL: "${DATABASE_URL:-}"
+
+      # Host-installed Kafka & Debezium (native on server host)
+      DEBEZIUM_BASE_URL: "${DEBEZIUM_BASE_URL:-http://127.0.0.1:8083}"
+      KAFKA_BOOTSTRAP_SERVERS: "${KAFKA_BOOTSTRAP_SERVERS:-127.0.0.1:9092}"
+
+      # Existing Redis on server (darkosync-redis on port 6380)
+      REDIS_HOST: "${REDIS_HOST:-127.0.0.1}"
+      REDIS_PORT: "${REDIS_PORT:-6380}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
+      REDIS_URL: "${REDIS_URL:-}"
+
+      # Consolidation DB & ERP / Ginee
+      CONSOLIDATION_DB_URL: "${CONSOLIDATION_DB_URL:-}"
+      CONSOLIDATION_DB_USER: "${CONSOLIDATION_DB_USER:-postgres}"
+      CONSOLIDATION_DB_PASSWORD: "${CONSOLIDATION_DB_PASSWORD:-}"
+      PROPERTY_SPRING_BOOT: "${PROPERTY_SPRING_BOOT:-}"
+      GINEE_ACCESS_KEY: "${GINEE_ACCESS_KEY:-}"
+      GINEE_SECRET_KEY: "${GINEE_SECRET_KEY:-}"
+      GINEE_COUNTRY: "${GINEE_COUNTRY:-}"
+      GINEE_BASE_URL: "${GINEE_BASE_URL:-}"
+
+      # Auth / Mail / Public URL
+      JWT_SECRET: "${JWT_SECRET:-CHANGE_ME_IN_PRODUCTION_use_env_var}"
+      PUBLIC_BACKEND_URL: "${PUBLIC_BACKEND_URL:-http://127.0.0.1:8081}"
+      FRONTEND_URL: "${FRONTEND_URL:-}"
+      MAIL_HOST: "${MAIL_HOST:-}"
+      MAIL_PORT: "${MAIL_PORT:-587}"
+      MAIL_USERNAME: "${MAIL_USERNAME:-}"
+      MAIL_PASSWORD: "${MAIL_PASSWORD:-}"
+      MAIL_FROM_ADDRESS: "${MAIL_FROM_ADDRESS:-}"
+      MAIL_FROM_NAME: "${MAIL_FROM_NAME:-Darkotech}"
+    volumes:
+      - /home/awanda/darkosync/ssh-keys:/app/ssh-keys:ro
+      - /:/host:ro
+      - /etc/localtime:/etc/localtime:ro
+      - /etc/timezone:/etc/timezone:ro
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
