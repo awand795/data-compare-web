@@ -37,6 +37,10 @@ import {
   FileText,
   FileSpreadsheet,
   FolderUp,
+  Play,
+  Pause,
+  Server,
+  Clock,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useAppStore } from '../store/useAppStore';
@@ -88,6 +92,43 @@ interface S3GalleryItem {
   lastModified: string;
   dateKey: string;
   url: string;
+}
+
+interface S3SyncJob {
+  id: string;
+  name: string;
+  profileId: string;
+  bucket: string;
+  basePrefix: string;
+  sshHost: string;
+  sshPort: number;
+  sshUsername: string;
+  sshPassword: string;
+  sshKeyFile: string;
+  hasPassword: boolean;
+  hasKeyFile: boolean;
+  sourcePath: string;
+  allowedExtensions: string;
+  concurrency: number;
+  overwrite: boolean;
+  cronExpression: string;
+  isActive: boolean;
+  status: string;
+  totalFiles: number;
+  uploadedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  lastMessage: string;
+  lastRunAt?: string | null;
+}
+
+interface S3SyncLogItem {
+  relPath: string;
+  fileSize: number;
+  s3Key: string;
+  status: string;
+  errorMessage: string;
+  updatedAt?: string | null;
 }
 
 type S3FileKind = 'image' | 'pdf' | 'excel' | 'word';
@@ -399,6 +440,31 @@ export const S3GalleryView: React.FC = () => {
 
   // Lightbox
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  // Remote Folder Sync (SSH -> S3)
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
+  const [syncJobs, setSyncJobs] = useState<S3SyncJob[]>([]);
+  const [loadingSyncJobs, setLoadingSyncJobs] = useState(false);
+  const [editingSyncId, setEditingSyncId] = useState<string | null>(null);
+  const [syncName, setSyncName] = useState('');
+  const [syncProfileId, setSyncProfileId] = useState('');
+  const [syncBucket, setSyncBucket] = useState('');
+  const [syncBasePrefix, setSyncBasePrefix] = useState('');
+  const [syncSshHost, setSyncSshHost] = useState('');
+  const [syncSshPort, setSyncSshPort] = useState('22');
+  const [syncSshUser, setSyncSshUser] = useState('');
+  const [syncSshPass, setSyncSshPass] = useState('');
+  const [syncSshKey, setSyncSshKey] = useState('');
+  const [syncSourcePath, setSyncSourcePath] = useState('');
+  const [syncAllowedExt, setSyncAllowedExt] = useState('');
+  const [syncConcurrency, setSyncConcurrency] = useState('6');
+  const [syncOverwrite, setSyncOverwrite] = useState(false);
+  const [syncCron, setSyncCron] = useState('');
+  const [syncIsActive, setSyncIsActive] = useState(false);
+  const [savingSyncJob, setSavingSyncJob] = useState(false);
+  const [testingSyncSsh, setTestingSyncSsh] = useState(false);
+  const [syncLogsJobName, setSyncLogsJobName] = useState<string | null>(null);
+  const [syncLogs, setSyncLogs] = useState<S3SyncLogItem[]>([]);
 
   const selectedProfile = useMemo(
     () => profiles.find((p) => p.id === selectedProfileId) || null,
@@ -1302,6 +1368,167 @@ export const S3GalleryView: React.FC = () => {
     }
   };
 
+  // Remote Folder Sync Handlers
+  const loadSyncJobs = async (silent = false) => {
+    if (!silent) setLoadingSyncJobs(true);
+    try {
+      const res = await fetch('/api/s3/sync-jobs');
+      if (res.ok) {
+        const data: S3SyncJob[] = await res.json();
+        setSyncJobs(data);
+      }
+    } finally {
+      if (!silent) setLoadingSyncJobs(false);
+    }
+  };
+
+  const resetSyncForm = () => {
+    setEditingSyncId(null);
+    setSyncName('');
+    setSyncProfileId(selectedProfileId || profiles[0]?.id || '');
+    setSyncBucket(selectedBucket || '');
+    setSyncBasePrefix(prefix || '');
+    setSyncSshHost('');
+    setSyncSshPort('22');
+    setSyncSshUser('');
+    setSyncSshPass('');
+    setSyncSshKey('');
+    setSyncSourcePath('');
+    setSyncAllowedExt('');
+    setSyncConcurrency('6');
+    setSyncOverwrite(false);
+    setSyncCron('');
+    setSyncIsActive(false);
+  };
+
+  const openSyncModal = () => {
+    resetSyncForm();
+    setSyncLogsJobName(null);
+    setIsSyncModalOpen(true);
+    loadSyncJobs();
+  };
+
+  useEffect(() => {
+    if (!isSyncModalOpen) return;
+    const hasRunning = syncJobs.some((j) => j.status === 'RUNNING' || j.status === 'SCANNING');
+    if (!hasRunning) return;
+    const t = window.setInterval(() => {
+      loadSyncJobs(true);
+    }, 3000);
+    return () => window.clearInterval(t);
+  }, [isSyncModalOpen, syncJobs]);
+
+  const handleTestSyncSsh = async () => {
+    setTestingSyncSsh(true);
+    try {
+      const res = await fetch('/api/s3/sync-jobs/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sshHost: syncSshHost,
+          sshPort: Number(syncSshPort) || 22,
+          sshUsername: syncSshUser,
+          sshPassword: syncSshPass,
+          sshKeyFile: syncSshKey,
+          sourcePath: syncSourcePath,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || `HTTP ${res.status}`);
+      addToast({
+        type: 'success',
+        title: `SSH Terhubung (${data.totalFiles} file ditemukan)`,
+        message: data.sampleFiles?.length ? `Contoh: ${data.sampleFiles.slice(0, 2).join(', ')}` : 'Folder valid.',
+      });
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal koneksi SSH', message: err.message });
+    } finally {
+      setTestingSyncSsh(false);
+    }
+  };
+
+  const handleSaveSyncJob = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingSyncJob(true);
+    try {
+      const url = editingSyncId ? `/api/s3/sync-jobs/${editingSyncId}` : '/api/s3/sync-jobs';
+      const method = editingSyncId ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: syncName,
+          profileId: syncProfileId,
+          bucket: syncBucket,
+          basePrefix: syncBasePrefix,
+          sshHost: syncSshHost,
+          sshPort: Number(syncSshPort) || 22,
+          sshUsername: syncSshUser,
+          sshPassword: syncSshPass,
+          sshKeyFile: syncSshKey,
+          sourcePath: syncSourcePath,
+          allowedExtensions: syncAllowedExt,
+          concurrency: Number(syncConcurrency) || 6,
+          overwrite: syncOverwrite,
+          cronExpression: syncCron,
+          isActive: syncIsActive,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      addToast({
+        type: 'success',
+        title: editingSyncId ? 'Sync job diperbarui' : 'Sync job dibuat',
+      });
+      resetSyncForm();
+      await loadSyncJobs();
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal menyimpan sync job', message: err.message });
+    } finally {
+      setSavingSyncJob(false);
+    }
+  };
+
+  const handleRunSyncJob = async (job: S3SyncJob, retryFailed = false) => {
+    try {
+      const res = await fetch(`/api/s3/sync-jobs/${job.id}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ retryFailed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      addToast({ type: 'success', title: `Sync "${job.name}" berjalan di background` });
+      await loadSyncJobs(true);
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal menjalankan sync', message: err.message });
+    }
+  };
+
+  const handlePauseSyncJob = async (job: S3SyncJob) => {
+    try {
+      await fetch(`/api/s3/sync-jobs/${job.id}/pause`, { method: 'POST' });
+      addToast({ type: 'info', title: `Permintaan pause dikirim ke "${job.name}"` });
+      await loadSyncJobs(true);
+    } catch (err: any) {
+      addToast({ type: 'error', title: 'Gagal pause sync', message: err.message });
+    }
+  };
+
+  const handleDeleteSyncJob = async (job: S3SyncJob) => {
+    if (!window.confirm(`Hapus sync job "${job.name}" beserta riwayat checkpoint-nya?`)) return;
+    await fetch(`/api/s3/sync-jobs/${job.id}`, { method: 'DELETE' });
+    await loadSyncJobs();
+  };
+
+  const handleViewSyncLogs = async (job: S3SyncJob) => {
+    setSyncLogsJobName(job.name);
+    const res = await fetch(`/api/s3/sync-jobs/${job.id}/logs`);
+    if (res.ok) {
+      setSyncLogs(await res.json());
+    }
+  };
+
   const activeLightboxItem = lightboxIndex !== null ? filteredItems[lightboxIndex] : null;
 
   useEffect(() => {
@@ -1637,8 +1864,19 @@ export const S3GalleryView: React.FC = () => {
             )}
           </div>
 
-          {/* Sidebar Footer: API & Token */}
-          <div className="p-3 border-t border-border-main shrink-0">
+          {/* Sidebar Footer: Folder Sync & API Token */}
+          <div className="p-3 border-t border-border-main shrink-0 space-y-2">
+            <button
+              type="button"
+              onClick={openSyncModal}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-bg-editor border border-border-main hover:border-amber-500/60 text-xs font-semibold text-text-main transition-colors"
+            >
+              <span className="flex items-center gap-2">
+                <Server className="w-3.5 h-3.5 text-amber-500" />
+                <span>Sync Folder Server (SSH)</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-text-muted" />
+            </button>
             <button
               type="button"
               onClick={openTokenModal}
@@ -3728,6 +3966,432 @@ export const S3GalleryView: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Remote Folder Sync (SSH -> S3) Modal */}
+      {isSyncModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-bg-panel border border-border-main rounded-2xl w-full max-w-5xl max-h-[90vh] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-border-main flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <Server className="w-4 h-4 text-amber-500" />
+                <div>
+                  <h3 className="text-sm font-bold">Sync Folder Server Linux (SSH/SFTP → S3)</h3>
+                  <p className="text-[11px] text-text-muted">
+                    Tarik ratusan ribu file dari server lain tanpa install apa pun di server sumber. Tetap berjalan di background walau browser ditutup.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => loadSyncJobs()}
+                  className="p-1.5 rounded-lg border border-border-main hover:bg-bg-editor text-text-muted"
+                  title="Refresh Status"
+                >
+                  <RefreshCw className={clsx('w-3.5 h-3.5', loadingSyncJobs && 'animate-spin')} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSyncModalOpen(false)}
+                  className="p-1 rounded hover:bg-bg-editor text-text-muted hover:text-text-main"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {/* Create / Edit Sync Job Form */}
+              <form
+                onSubmit={handleSaveSyncJob}
+                className="bg-bg-editor/50 border border-border-main rounded-xl p-4 space-y-3 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="font-bold text-text-main">
+                    {editingSyncId ? 'Edit Sync Job' : 'Tambah Sync Job Baru'}
+                  </h4>
+                  {editingSyncId && (
+                    <button
+                      type="button"
+                      onClick={resetSyncForm}
+                      className="text-[11px] text-blue-500 hover:underline"
+                    >
+                      Batal Edit
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-text-muted mb-1">Nama Job</label>
+                    <input
+                      type="text"
+                      required
+                      value={syncName}
+                      onChange={(e) => setSyncName(e.target.value)}
+                      placeholder="Sync AppServ Dokumen"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">S3 Profile Tujuan</label>
+                    <select
+                      required
+                      value={syncProfileId}
+                      onChange={(e) => setSyncProfileId(e.target.value)}
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="">-- Pilih Profile --</option>
+                      {profiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">Bucket Tujuan</label>
+                    <input
+                      type="text"
+                      required
+                      value={syncBucket}
+                      onChange={(e) => setSyncBucket(e.target.value)}
+                      placeholder="nama-bucket"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">Base Prefix S3 (Opsional)</label>
+                    <input
+                      type="text"
+                      value={syncBasePrefix}
+                      onChange={(e) => setSyncBasePrefix(e.target.value)}
+                      placeholder="appserv/uploads/"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-text-muted mb-1">SSH Host / IP Ubuntu</label>
+                    <input
+                      type="text"
+                      required
+                      value={syncSshHost}
+                      onChange={(e) => setSyncSshHost(e.target.value)}
+                      placeholder="10.10.1.50"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">SSH Port</label>
+                    <input
+                      type="number"
+                      value={syncSshPort}
+                      onChange={(e) => setSyncSshPort(e.target.value)}
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">SSH Username</label>
+                    <input
+                      type="text"
+                      required
+                      value={syncSshUser}
+                      onChange={(e) => setSyncSshUser(e.target.value)}
+                      placeholder="ubuntu"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">SSH Password (Opsional jika pakai Key)</label>
+                    <input
+                      type="password"
+                      value={syncSshPass}
+                      onChange={(e) => setSyncSshPass(e.target.value)}
+                      placeholder={editingSyncId ? 'Kosongkan jika tidak ubah' : 'Password SSH'}
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label className="block text-text-muted mb-1">Path Folder Sumber di Server Ubuntu</label>
+                    <input
+                      type="text"
+                      required
+                      value={syncSourcePath}
+                      onChange={(e) => setSyncSourcePath(e.target.value)}
+                      placeholder="/var/www/html/uploads"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">Private Key PEM (Opsional)</label>
+                    <textarea
+                      rows={2}
+                      value={syncSshKey}
+                      onChange={(e) => setSyncSshKey(e.target.value)}
+                      placeholder="-----BEGIN RSA PRIVATE KEY-----"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-[11px] font-mono"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                  <div>
+                    <label className="block text-text-muted mb-1">Filter Ekstensi</label>
+                    <input
+                      type="text"
+                      value={syncAllowedExt}
+                      onChange={(e) => setSyncAllowedExt(e.target.value)}
+                      placeholder="Kosong = Gambar+PDF/Office, * = Semua"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">Worker Paralel (1-20)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={syncConcurrency}
+                      onChange={(e) => setSyncConcurrency(e.target.value)}
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-text-muted mb-1">Cron Schedule WIB (Opsional)</label>
+                    <input
+                      type="text"
+                      value={syncCron}
+                      onChange={(e) => setSyncCron(e.target.value)}
+                      placeholder="0 */15 * * * * atau 0 0 23 * * *"
+                      className="w-full bg-bg-panel border border-border-main rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                    />
+                  </div>
+                  <div className="flex items-center gap-4 pb-1.5">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={syncIsActive}
+                        onChange={(e) => setSyncIsActive(e.target.checked)}
+                      />
+                      <span>Aktifkan Schedule</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={syncOverwrite}
+                        onChange={(e) => setSyncOverwrite(e.target.checked)}
+                      />
+                      <span>Overwrite</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={handleTestSyncSsh}
+                    disabled={testingSyncSsh}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border-main bg-bg-panel hover:border-blue-500 text-xs font-semibold"
+                  >
+                    {testingSyncSsh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <PlugZap className="w-3.5 h-3.5 text-blue-500" />}
+                    <span>Test Koneksi SSH &amp; Hitung File</span>
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingSyncJob}
+                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {savingSyncJob ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                    <span>{editingSyncId ? 'Simpan Perubahan' : 'Simpan Sync Job'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Sync Jobs List */}
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-text-muted">
+                  Daftar Folder Sync Jobs ({syncJobs.length})
+                </h4>
+                {syncJobs.length === 0 ? (
+                  <p className="text-xs text-text-muted py-4 text-center border border-dashed border-border-main rounded-xl">
+                    Belum ada job sync folder server. Buat job baru di form atas.
+                  </p>
+                ) : (
+                  syncJobs.map((job) => {
+                    const done = job.uploadedCount + job.skippedCount;
+                    const pct = job.totalFiles > 0 ? Math.min(100, Math.round((done / job.totalFiles) * 100)) : 0;
+                    const isRunning = job.status === 'RUNNING' || job.status === 'SCANNING';
+                    return (
+                      <div
+                        key={job.id}
+                        className="bg-bg-editor/40 border border-border-main rounded-xl p-3.5 space-y-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold text-text-main">{job.name}</span>
+                              <span
+                                className={clsx(
+                                  'px-2 py-0.5 rounded-full text-[10px] font-bold',
+                                  isRunning
+                                    ? 'bg-blue-500/15 text-blue-500'
+                                    : job.status === 'COMPLETED'
+                                    ? 'bg-emerald-500/15 text-emerald-500'
+                                    : job.status === 'FAILED'
+                                    ? 'bg-red-500/15 text-red-500'
+                                    : 'bg-amber-500/15 text-amber-500'
+                                )}
+                              >
+                                {job.status}
+                              </span>
+                              {job.isActive && job.cronExpression && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-bg-panel border border-border-main text-[10px] font-mono text-text-muted">
+                                  <Clock className="w-3 h-3" />
+                                  {job.cronExpression}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-text-muted mt-0.5 font-mono truncate">
+                              {job.sshUsername}@{job.sshHost}:{job.sshPort} {job.sourcePath} → s3://{job.bucket}/{job.basePrefix}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isRunning ? (
+                              <button
+                                type="button"
+                                onClick={() => handlePauseSyncJob(job)}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-semibold"
+                              >
+                                <Pause className="w-3 h-3" />
+                                <span>Pause</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleRunSyncJob(job, false)}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                              >
+                                <Play className="w-3 h-3" />
+                                <span>{job.status === 'PAUSED' ? 'Lanjutkan' : 'Run Now'}</span>
+                              </button>
+                            )}
+                            {job.failedCount > 0 && !isRunning && (
+                              <button
+                                type="button"
+                                onClick={() => handleRunSyncJob(job, true)}
+                                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-semibold"
+                              >
+                                <RotateCw className="w-3 h-3" />
+                                <span>Retry Gagal ({job.failedCount})</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleViewSyncLogs(job)}
+                              className="px-2.5 py-1 rounded-lg border border-border-main bg-bg-panel hover:border-blue-500"
+                            >
+                              Logs
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSyncId(job.id);
+                                setSyncName(job.name);
+                                setSyncProfileId(job.profileId);
+                                setSyncBucket(job.bucket);
+                                setSyncBasePrefix(job.basePrefix);
+                                setSyncSshHost(job.sshHost);
+                                setSyncSshPort(String(job.sshPort));
+                                setSyncSshUser(job.sshUsername);
+                                setSyncSshPass(job.hasPassword ? '********' : '');
+                                setSyncSshKey(job.hasKeyFile ? '********' : '');
+                                setSyncSourcePath(job.sourcePath);
+                                setSyncAllowedExt(job.allowedExtensions);
+                                setSyncConcurrency(String(job.concurrency));
+                                setSyncOverwrite(job.overwrite);
+                                setSyncCron(job.cronExpression);
+                                setSyncIsActive(job.isActive);
+                              }}
+                              className="p-1.5 rounded-lg border border-border-main bg-bg-panel hover:border-blue-500"
+                              title="Edit"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSyncJob(job)}
+                              className="p-1.5 rounded-lg border border-border-main bg-bg-panel hover:border-red-500 text-red-500"
+                              title="Hapus"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Progress Bar */}
+                        <div className="space-y-1">
+                          <div className="w-full h-2 rounded-full bg-bg-panel overflow-hidden border border-border-main/60">
+                            <div
+                              className="h-full bg-blue-600 transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between text-[11px] text-text-muted">
+                            <span>
+                              Progress: <b>{pct}%</b> ({done.toLocaleString()} / {job.totalFiles.toLocaleString()}) • Upload:{' '}
+                              <b className="text-emerald-500">{job.uploadedCount.toLocaleString()}</b> • Skip:{' '}
+                              <b>{job.skippedCount.toLocaleString()}</b> • Gagal:{' '}
+                              <b className={job.failedCount > 0 ? 'text-red-500' : ''}>{job.failedCount.toLocaleString()}</b>
+                            </span>
+                            {job.lastMessage && <span className="truncate max-w-md">{job.lastMessage}</span>}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {syncLogsJobName && (
+                <div className="bg-bg-editor border border-border-main rounded-xl p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold">Log Checkpoint Terbaru: {syncLogsJobName}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSyncLogsJobName(null)}
+                      className="text-text-muted hover:text-text-main"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto space-y-1 font-mono text-[11px]">
+                    {syncLogs.length === 0 ? (
+                      <p className="text-text-muted">Belum ada log eksekusi.</p>
+                    ) : (
+                      syncLogs.map((l, i) => (
+                        <div key={`${l.relPath}-${i}`} className="flex items-start justify-between gap-2 border-b border-border-main/40 pb-1">
+                          <span className="truncate text-text-main">{l.relPath}</span>
+                          <span className={clsx('shrink-0 font-bold', l.status === 'FAILED' ? 'text-red-500' : 'text-emerald-500')}>
+                            {l.status}
+                            {l.errorMessage ? `: ${l.errorMessage}` : ''}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
