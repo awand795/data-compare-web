@@ -2372,6 +2372,17 @@ export const S3GalleryView: React.FC = () => {
                 {selectedKeys.size > 0 && (
                   <>
                     <button
+                      onClick={() => {
+                        setDeleteConfirmText('');
+                        setIsDeleteConfirmOpen(true);
+                      }}
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus ({selectedKeys.size})</span>
+                    </button>
+
+                    <button
                       type="button"
                       onClick={handleDownloadSelected}
                       disabled={downloading}
@@ -2388,17 +2399,6 @@ export const S3GalleryView: React.FC = () => {
                         <Download className="w-3.5 h-3.5" />
                       )}
                       <span>Download ({selectedKeys.size})</span>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        setDeleteConfirmText('');
-                        setIsDeleteConfirmOpen(true);
-                      }}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Hapus ({selectedKeys.size})</span>
                     </button>
                   </>
                 )}
@@ -3075,7 +3075,7 @@ export const S3GalleryView: React.FC = () => {
 
       {/* Delete Confirmation Modal */}
       {isDeleteConfirmOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-bg-panel border border-border-main rounded-2xl w-full max-w-md shadow-2xl p-5 space-y-4">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-full bg-red-500/15 text-red-500 flex items-center justify-center shrink-0">
@@ -3171,16 +3171,15 @@ export const S3GalleryView: React.FC = () => {
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() => handleDownloadSingle(activeLightboxItem)}
-                disabled={downloading}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-medium disabled:opacity-50"
+                onClick={() => {
+                  setSelectedKeys(new Set([activeLightboxItem.key]));
+                  setDeleteConfirmText('');
+                  setIsDeleteConfirmOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-medium"
               >
-                {downloading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Download className="w-3.5 h-3.5" />
-                )}
-                <span>Download</span>
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus</span>
               </button>
               <a
                 href={activeLightboxItem.url}
@@ -3192,15 +3191,17 @@ export const S3GalleryView: React.FC = () => {
                 <span>Buka Tab Baru</span>
               </a>
               <button
-                onClick={() => {
-                  setSelectedKeys(new Set([activeLightboxItem.key]));
-                  setDeleteConfirmText('');
-                  setIsDeleteConfirmOpen(true);
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-medium"
+                type="button"
+                onClick={() => handleDownloadSingle(activeLightboxItem)}
+                disabled={downloading}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-medium disabled:opacity-50"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>Hapus</span>
+                {downloading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>Download</span>
               </button>
               <button
                 onClick={() => setLightboxIndex(null)}
