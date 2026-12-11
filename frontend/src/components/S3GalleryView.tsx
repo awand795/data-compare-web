@@ -81,6 +81,7 @@ interface S3BucketInfo {
 interface S3FolderInfo {
   name: string;
   prefix: string;
+  hasSubfolders?: boolean;
 }
 
 interface S3GalleryItem {
@@ -1826,21 +1827,19 @@ export const S3GalleryView: React.FC = () => {
                           </p>
                         );
                       }
-                      return (
-                        <p
-                          style={{ paddingLeft: `${depth * 14 + 22}px` }}
-                          className="py-1 text-[10px] text-text-muted/70 italic"
-                        >
-                          (Tidak ada subfolder)
-                        </p>
-                      );
+                      return null;
                     }
                     return (
                       <div className="space-y-0.5">
                         {children
                           .filter((folder) => folder.prefix && folder.prefix !== parentPfx)
                           .map((folder) => {
-                          const isExpanded = expandedFolders.has(folder.prefix);
+                          const cachedSub = treeChildren[folder.prefix];
+                          const hasSub =
+                            cachedSub !== undefined
+                              ? cachedSub.length > 0
+                              : folder.hasSubfolders !== false;
+                          const isExpanded = hasSub && expandedFolders.has(folder.prefix);
                           const isLoadingNode = loadingTreePrefixes.has(folder.prefix);
                           const isActive = prefix === folder.prefix;
                           return (
@@ -1854,28 +1853,32 @@ export const S3GalleryView: React.FC = () => {
                                     : 'text-text-main hover:bg-bg-editor'
                                 )}
                               >
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    toggleFolderExpand(folder.prefix);
-                                  }}
-                                  className="p-0.5 rounded hover:bg-bg-panel text-text-muted shrink-0"
-                                  title={isExpanded ? 'Tutup subfolder' : 'Expand subfolder'}
-                                >
-                                  {isLoadingNode ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : isExpanded ? (
-                                    <ChevronDown className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <ChevronRight className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
+                                {hasSub ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleFolderExpand(folder.prefix);
+                                    }}
+                                    className="p-0.5 rounded hover:bg-bg-panel text-text-muted shrink-0"
+                                    title={isExpanded ? 'Tutup subfolder' : 'Expand subfolder'}
+                                  >
+                                    {isLoadingNode ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : isExpanded ? (
+                                      <ChevronDown className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <ChevronRight className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                ) : (
+                                  <span className="w-4 shrink-0" />
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setPrefix(folder.prefix);
-                                    if (!expandedFolders.has(folder.prefix)) {
+                                    if (hasSub && !expandedFolders.has(folder.prefix)) {
                                       toggleFolderExpand(folder.prefix);
                                     }
                                   }}
