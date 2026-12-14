@@ -2656,7 +2656,7 @@ export const S3GalleryView: React.FC = () => {
                   return (
                     <section key={dateKey} className="space-y-3">
                       {/* Date Group Header */}
-                      <div className="flex items-center justify-between sticky -top-4 z-10 bg-bg-panel -mx-4 px-4 py-2 border-b border-border-main shadow-xs">
+                      <div className="flex items-center justify-between sticky -top-4 sm:-top-5 z-20 bg-bg-panel -mx-4 sm:-mx-5 px-4 sm:px-5 py-2.5 border-b border-border-main shadow-xs">
                         <div className="flex items-center gap-2">
                           <Calendar className="w-4 h-4 text-blue-500" />
                           <h3 className="text-xs sm:text-sm font-bold text-text-main">
@@ -2708,7 +2708,7 @@ export const S3GalleryView: React.FC = () => {
                                 }}
                                 title={isSelected ? 'Batalkan pilihan' : 'Pilih foto ini'}
                                 className={clsx(
-                                  'absolute top-2 left-2 z-10 w-6 h-6 rounded-md flex items-center justify-center transition-all shadow',
+                                  'absolute top-2 left-2 z-[5] w-6 h-6 rounded-md flex items-center justify-center transition-all shadow',
                                   isSelected
                                     ? 'bg-blue-600 text-white'
                                     : 'bg-black/50 text-white/90 opacity-85 group-hover:opacity-100 hover:bg-black/70'
