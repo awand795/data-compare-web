@@ -1,0 +1,40 @@
+=== 1. USER 'awanda' CRONTAB ===
+0 2 * * * python3 /home/awanda/nightly_optimize.py >> /home/awanda/nightly_optimize.log 2>&1\r\r
+0 22 * * * docker exec mcp_app php artisan app:scrape-erp >> /home/awanda/scrape_erp.log 2>&1\r\r
+30 22 * * * python3 /home/awanda/nightly_reconcile_mbi_mpi.py >> /home/awanda/nightly_reconcile_mbi_mpi.log 2>&1\r\r
+25 7 * * * python3 /home/awanda/nightly_reconcile_mbi_mpi.py >> /home/awanda/nightly_reconcile_mbi_mpi.log 2>&1\r\r
+
+=== 2. SYSTEM /etc/crontab ===
+SHELL=/bin/sh
+17 *	* * *	root	cd / && run-parts --report /etc/cron.hourly
+25 6	* * *	root	test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.daily; }
+47 6	* * 7	root	test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.weekly; }
+52 6	1 * *	root	test -x /usr/sbin/anacron || { cd / && run-parts --report /etc/cron.monthly; }
+
+=== 3. /etc/cron.d/ JOBS ===
+[e2scrub_all]:
+  30 3 * * 0 root test -e /run/systemd/system || SERVICE_MODE=1 /usr/lib/x86_64-linux-gnu/e2fsprogs/e2scrub_all_cron
+  10 3 * * * root test -e /run/systemd/system || SERVICE_MODE=1 /sbin/e2scrub_all -A -r
+[sysstat]:
+  PATH=/usr/lib/sysstat:/usr/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+  5-55/10 * * * * root command -v debian-sa1 > /dev/null && debian-sa1 1 1
+  59 23 * * * root command -v debian-sa1 > /dev/null && debian-sa1 60 2
+
+=== 4. OTHER USER CRONTABS (/var/spool/cron/crontabs/) ===
+Note: Command 'sudo ls -la /var/spool/cron/crontabs/ 2>/dev/null || ls -la /var/spool/cron/crontabs/ 2>/dev/null' returned non-zero exit status 2.
+
+=== 5. SYSTEMD TIMERS (Active Scheduled Services) ===
+NEXT                                 LEFT LAST                              PASSED UNIT                           ACTIVATES
+Fri 2026-09-18 07:30:00 WIB          6min Fri 2026-09-18 07:20:04 WIB 3min 51s ago sysstat-collect.timer          sysstat-collect.service
+Fri 2026-09-18 08:54:10 WIB      1h 30min Fri 2026-09-18 07:14:04 WIB     9min ago fwupd-refresh.timer            fwupd-refresh.service
+Fri 2026-09-18 10:12:46 WIB      2h 48min Thu 2026-09-17 10:12:46 WIB      21h ago update-notifier-download.timer update-notifier-download.service
+Fri 2026-09-18 15:03:47 WIB            7h Fri 2026-09-18 03:40:51 WIB 3h 43min ago motd-news.timer                motd-news.service
+Fri 2026-09-18 17:14:44 WIB            9h Thu 2026-09-17 18:40:04 WIB      12h ago apt-daily.timer                apt-daily.service
+Sat 2026-09-19 00:00:00 WIB           16h Fri 2026-09-18 00:00:04 WIB       7h ago dpkg-db-backup.timer           dpkg-db-backup.service
+Sat 2026-09-19 00:00:00 WIB           16h Fri 2026-09-18 00:00:04 WIB       7h ago logrotate.timer                logrotate.service
+Sat 2026-09-19 00:07:00 WIB           16h Fri 2026-09-18 00:07:04 WIB       7h ago sysstat-summary.timer          sysstat-summary.service
+Sat 2026-09-19 03:07:27 WIB           19h Fri 2026-09-18 03:06:51 WIB 4h 17min ago man-db.timer                   man-db.service
+Sat 2026-09-19 06:44:41 WIB           23h Fri 2026-09-18 06:04:51 WIB 1h 19min ago apt-daily-upgrade.timer        apt-daily-upgrade.service
+Sun 2026-09-20 03:10:02 WIB     1 day 19h Mon 2026-09-14 10:07:31 WIB   3 days ago e2scrub_all.timer              e2scrub_all.service
+Mon 2026-09-21 00:03:13 WIB        2 days Mon 2026-09-14 10:11:46 WIB   3 days ago fstrim.timer                   fstrim.service
+Fri 2026-09-25 13:55:42 WIB 1 week 0 days Tue 2026-09-15 21:38:51 WIB   2 days ago update-notifier-motd.timer     update-notifier-motd.service

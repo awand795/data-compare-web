@@ -1,0 +1,134 @@
+=== 1. DISK USAGE (df -h) ===
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs           1.6G   67M  1.5G   5% /run
+/dev/vda2        99G   45G   51G  47% /
+tmpfs           7.8G  1.1M  7.8G   1% /dev/shm
+tmpfs           5.0M     0  5.0M   0% /run/lock
+/dev/vdc1        49G  3.8G   45G   8% /data/kafka
+/dev/vdb1        49G   22G   28G  44% /data/clickhouse
+tmpfs           1.6G   12K  1.6G   1% /run/user/1001
+tmpfs           1.6G   12K  1.6G   1% /run/user/1002
+
+=== 2. DOCKER SYSTEM DF ===
+TYPE            TOTAL     ACTIVE    SIZE      RECLAIMABLE
+Images          15        9         9.172GB   3.538GB (38%)
+Containers      10        10        675.8MB   0B (0%)
+Local Volumes   72        6         284.1MB   1.404MB (0%)
+Build Cache     0         0         0B        0B
+
+=== 3. RUNNING CONTAINERS ===
+NAMES                IMAGE                                       STATUS                SIZE
+darkosync-backend    awandadarkotech/darkosync-backend:latest    Up 17 hours           2.07MB (virtual 301MB)
+darkosync-frontend   awandadarkotech/darkosync-frontend:latest   Up 17 hours           81.9kB (virtual 77.7MB)
+mcp_app              awandadarkotech/darkoai:latest              Up 3 days (healthy)   2.57MB (virtual 474MB)
+mcp_searxng          searxng/searxng:latest                      Up 3 days             446kB (virtual 284MB)
+mcp_redis            redis:7-alpine                              Up 3 days             4.1kB (virtual 41.1MB)
+metabase             metabase/metabase                           Up 3 days             669MB (virtual 1.7GB)
+darko-guide-cms      alfarosiregar/wordpress:php8.2-fpm          Up 3 days             45.1kB (virtual 786MB)
+darko-guide-nginx    alfarosiregar/nginx:1.28.3                  Up 3 days             1.51MB (virtual 176MB)
+darko-guide-redis    redis:7-alpine                              Up 3 days             4.1kB (virtual 41.1MB)
+darko-guide-mysql    alfarosiregar/mysql:8.0.45                  Up 3 days (healthy)   36.9kB (virtual 837MB)
+
+=== 4. STOPPED / EXITED CONTAINERS ===
+NAMES     IMAGE     STATUS
+
+=== 5. DANGLING IMAGES (<none>) ===
+REPOSITORY   TAG       IMAGE ID   SIZE
+
+=== 6. UNUSED IMAGES (Full list summary) ===
+REPOSITORY                           TAG          IMAGE ID       SIZE      CREATED AT
+awandadarkotech/darkosync-frontend   latest       7103a71bc040   107MB     2026-09-17 21:42:32 +0700 WIB
+awandadarkotech/darkosync-backend    latest       83c1581be4c5   450MB     2026-09-17 21:24:33 +0700 WIB
+awandadarkotech/darkoai              latest       5e73ee04d026   612MB     2026-09-09 09:52:13 +0700 WIB
+searxng/searxng                      latest       3547509b419c   382MB     2026-09-08 14:34:05 +0700 WIB
+redis                                7-alpine     ff02b58f971e   57.8MB    2026-08-18 23:56:46 +0700 WIB
+metabase/metabase                    latest       6e188e7068c6   1.81GB    2026-08-14 23:29:04 +0700 WIB
+python                               3.11         7bd2bbe21121   1.61GB    2026-08-14 02:43:03 +0700 WIB
+postgres                             latest       06cad38a5d9f   650MB     2026-08-14 02:15:26 +0700 WIB
+portainer/portainer-ce               lts          f6bc23d16955   187MB     2026-07-14 05:13:05 +0700 WIB
+alpine                               latest       28bd5fe8b56d   13MB      2026-06-16 07:01:29 +0700 WIB
+busybox                              latest       dc2d74b28e4c   6.81MB    2026-05-13 09:21:49 +0700 WIB
+alfarosiregar/wordpress              php8.2-fpm   94edc5d4676a   1.05GB    2026-04-13 16:51:46 +0700 WIB
+alfarosiregar/nginx                  1.28.3       44e8cf794965   238MB     2026-04-13 16:51:32 +0700 WIB
+alfarosiregar/mysql                  8.0.45       d95d6a19ab5a   1.07GB    2026-03-20 08:13:38 +0700 WIB
+yandex/clickhouse-client             latest       9ae2ee421c9c   1.08GB    2022-01-23 21:43:26 +0700 WIB
+
+=== 7. DOCKER VOLUMES ===
+DRIVER    VOLUME NAME
+local     0cc7e0348db3a4d063eeb9905333e5bfd4373b0102a4dcb2c1800e76095b9dd0
+local     1a898258d0b9fe5456cce889752d99fefbcfd02613bb9e203c759853d4f7cbb1
+local     2b08569ed802f5a21970d3c6a1a502a5277272bf3712661b690b1ef0c0bdd50d
+local     3abb5a15c2f332d1a97a593f4ef53e79f2d899815140924f77429fa10a499208
+local     3e2a525840c97325ad517f1dcf3cd523646e97b505648286f147760a07684d55
+local     3f020ed4f6f63ce78e3570e315a98a017813c2818ea9bf4627a903fd53e107a0
+local     4ca940839abff35feb60590bb651dae444e3f87da04986d30cd20ca3a34be91f
+local     04efa6531511f2de647b31316f00341c93f14254e9bedaf79f4ea4fc5adc2a82
+local     5e57280435d2757cdefb8486d350f408c9d1b7f53e7abfa172163215001b1e93
+local     5f20d0e99c0e9203dc4a9feb06052349af1d1c92b7bc61c57705f446cc02b54b
+local     6caa07c08e3ff3594018b09258feedc9e1f384f1c7be44d8455cc8a7ac789436
+local     7c9b1ce4904a605dde6384bb21129ceabcd43e083a0a771c4dbc582a453b6121
+local     8a364589d7257a086393b2190dd09969b646b3c777e1f15479d18a844f943f93
+local     9c7807a1da5bd8f4320b1b61f785382ecd10d9a2ee40f48501bb180d4408a426
+local     9f2a6e1f3ab3b205216c4c9f1ab9a01dd5fa95bc85aaa3486fc505218468c3ea
+local     09efe5a98cc389538df021a6eda51570903ab3feb9330d4d69e9897a01b9c80c
+local     14ee12a3f7e7594badfc2727e0040438e8a395a27c3f98da012d80e35042a285
+local     20a1922cb7b2056bd9399945eaf18bf8ea0c9f31ef456c2bf3d91ed31f6f3a51
+local     026a67a33c98acae75ea65c85f7fe47fb95896647b4fc16543fcf3955e6ca7a9
+local     041b2179e205989cbf272505daf5f1ba5f8cad4b713befe73d574702d5c65657
+local     49e6e11c17bb87c942ae3c2bb3ac56a1e93e3671b70e7f1724ee9d3538c68e2f
+local     55d498dcbe4873f9c74cda46c904e2c6695e767ffe05126dbfcc0492b6b2da25
+local     74a250a0a5e4155812698bd02f58ae18afa3810bee4e2c298e395e7ea23e2995
+local     89e34f5717544b153662ff60b2d75f28b2b6d319d223fdf201926cd44fa4a6ba
+local     89fc191725bdac91e30217562c008ab9436574b21795981f9bbcf31f26558fb4
+local     92b38b364cf277561cd90c82c79bc8362226082eb9132c54ca7f371582c8df2c
+local     96f472690ec05985b804c20838c5a25fcc21efbc1d0b77f701f80d25b7df6fc3
+local     99ec0012dd5bd26b50c5b22379e69dd1eda7ccfccfe969335e294095bd4acd76
+local     161f1da58e254c7b122ed90f5cc77fcd212739afbebd3ca5cefcb7c3266dcbad
+local     209f8c41fe72c182550f946021d7af7aabf7c251b0b3e6bbc71ee8060a115bda
+local     233a811198b805e7064b87ad3359e28876b45c9522da384dad2b74f1707aafa2
+local     798a53b591283e58201085d899cb0a3486dbfc68f22b446c3dd896a90307946f
+local     825a1dc139cced3d75f7889e321b9204b0a7182c688e4c21a201afeb57e064f2
+local     977de43e864d237b6fe70e44e0a3faae6efe019213e193e7f8487b51c981b0c1
+local     1409caea10a91fdbeced9d4bb564d537c8d74ece72ff7cb0bd53095c4ef74362
+local     3823a4b4db407ab3202aadf0e0e6a5c3e3473ac875e2309b682b56040d4bb2eb
+local     4791ee05a95dfdefc1f3d9b77ba02b1a8819a9af8e31a374073790baea20b5dd
+local     7525f2f658e4044272f5784d96ae08ca1e93dec189665bb23ccfcbec5dc113f9
+local     39192a94fca163a524308a9742f00ebe52056e58739d4d7e2919a952f35427a5
+local     764261fad6d12e83d76819abb9c2aa3a2445497ca0e0d7632ecf5c9c85bbe2de
+local     827827f9b087439e78032057319d8bfc3e7690903d69267605cd61652dc2b77d
+local     a5fdbd4351646cc7eb8f0d6aa6644c32fb7010a9ce8b33eefd447269a9d3d435
+local     a6a1bfcac0efa3efc252942764b3c953cb9b9c4becf60ec6bee1ba8c6bcda20e
+local     aa45c6c78b687c0a55962dff278b7b2ee2fa20f12d00e44625f261f1a227eddf
+local     acaa6660f5e8ef614c4b32b3c4d01d1dd6cadb86a3da38b142277b427139607e
+local     aed670239b2bd5829d754afa8e961c723535d428b7f9b19320e9f26001068bf8
+local     af6877d96b977584c386608b0b1d9527f0d603981324077b950026272616e824
+local     b7b70c936dec5a3902f426e27877c4f0b733ea2864bf9560d8bb301eba62a7c9
+local     b7d0264819937e53d0b9c4b71558c17109bd9b6d54ba5851e0df812e67a389ba
+local     b1754a32588b0cc351fe377b370c141f42f72a984325ddd8edca387d7a046b0a
+local     c412230b7c6e1d656c3b560193ed17a42116b6ac419a2165feba35beed16dca7
+local     cd4c925d270ff06f9c56b8a9392524d0bbe10765493c968b8b0c61fd7d38bb08
+local     cdb1e6bab1f48ef2e8348cf706f7033c6370004cc6a9b2a6b48e8a97e07d9cfd
+local     d4cf33eab5a3078c81eaba9e4cf6246fabd2c909c00664b54d8c8c16f4ef4b69
+local     d637c6923517555f14923e68a39cffb98c09c161bd238f6b2e7a735e710845d1
+local     da8f298ce270e1494c61a78ede9ef6980377822f708b3338a2311242ebb54179
+local     darkoai_redis_data
+local     darkoai_searxng_config
+local     darkoguide_db_data
+local     darkoguide_nginx_logs
+local     dfcde4558a7bb9284bffd9335825414d196541cd8cdb5390cfcc27e59b92980f
+local     e0ccb975550fe2857870868e9e02dfd303c3941dceabb8cc608fe55a24fc4cc7
+local     e1d12ace549e36da22fc35241a0bcfe4ff7e794a5f05ae1fe663d032afec2d63
+local     e28b725e8d8b615a1f42d6cd54dd1d8ddf3700acee9c8594c63cce416248ebd1
+local     e99ea4224a1096ad4d29f385c5473b45c797c073bde9d8d0698d735f95e56756
+local     eab68e1eb280942e0a8bbba9bcf899c81debb1d6d48ed8a2af62545c95fa2660
+local     ec6b5c454bbb3a699037da93bdac45af03652d9516c3a8aa0f9d0c78a5d1cc2a
+local     eeb9e7175e584643c8f258b33462b0af3da73a3021f1cc3e5a740872ba28474b
+local     ef633eab256edb30befc8005e1b166cfe758d8af67bb0b1fff131a5f38791d38
+local     f5d91e747d15b0a6532759591de3f56f3a1b979095ce53b27a6f968fa9c6f561
+local     f71047d1cfa198a4a41fcbc348f8cef9a2ac8ead8e1aacc082f38ac25f41647a
+local     portainer_data
+
+=== 8. BUILD CACHE ===
+ID        RECLAIMABLE   SIZE      LAST ACCESSED
+Reclaimable:	0B
+Total:		0B

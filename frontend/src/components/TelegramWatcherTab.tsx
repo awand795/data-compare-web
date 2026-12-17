@@ -945,13 +945,18 @@ EXECUTE FUNCTION fn_http_${cleanTbl}_tg();`;
                     </div>
                   );
                 })() : (
-                  <input
-                    type="text"
-                    value={editing.phoneColumnName || ''}
-                    onChange={e => setEditing({ ...editing, phoneColumnName: e.target.value })}
-                    placeholder="Nama kolom yang berisi Chat ID / No HP, misal: chat_id"
-                    className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-1.5 text-xs font-mono text-text-main outline-none"
-                  />
+                  <div className="bg-sky-500/10 border border-sky-500/25 rounded-lg p-3 text-[11px] text-text-main space-y-1">
+                    <div className="font-bold text-sky-400">Kolom Penerima Otomatis (Fixed):</div>
+                    <p className="text-text-muted leading-relaxed">
+                      Sistem otomatis mencocokkan penerima secara berurutan dari kolom{' '}
+                      <code className="px-1 py-0.5 rounded bg-bg-editor text-sky-300 font-mono">user_email</code>{' '}
+                      &rarr;{' '}
+                      <code className="px-1 py-0.5 rounded bg-bg-editor text-sky-300 font-mono">user_chat_id</code>{' '}
+                      &rarr;{' '}
+                      <code className="px-1 py-0.5 rounded bg-bg-editor text-sky-300 font-mono">user_hp</code>{' '}
+                      (atau <code className="px-1 py-0.5 rounded bg-bg-editor text-sky-300 font-mono">nomor_hp</code>). Jika kolom sebelumnya kosong atau belum terdaftar di kontak, sistem otomatis fallback ke kolom berikutnya.
+                    </p>
+                  </div>
                 )}
               </div>
             </div>

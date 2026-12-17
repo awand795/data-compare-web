@@ -1,0 +1,199 @@
+==================================================
+=== 1. ANALYZING MS-LANGGANAN (TGT lebih 1) ===
+==================================================
+PG count: 382147, CH count: 382147 (Diff: 0)
+Excess in CH: set()
+Missing in CH: set()
+
+==================================================
+=== 2. ANALYZING TR-PENJUALAN-HEADER (TGT lebih 1) ===
+==================================================
+PG count: 913159, CH count: 913160 (Diff: 1)
+Excess in CH: {'SO12G0226002965||FS12G0226001301', 'SO12G0226002943||FS12G0226001291', 'SO12R0226004299||FS12R0226000047', 'SO12R0226004312||FS12R0226000048', 'SO12G0226002962||FS12G0226001300', 'SO12R0226004298||FS12R0226000046'}
+Missing in CH: {'SO12G0226002930||FJ12G022600002822', 'SO12G0226002932||FJ12G022600002819', 'SO12G0226002943||FJ12G022600002828', 'SO12G0226002929||FJ12G022600002821', 'SO12R0226004299||FJ12R022600004383'}
+--- Details for excess SO12G0226002965||FS12G0226001301 in CH:
+Row 1:
+──────
+no_ord_jl:    SO12G0226002965
+no_proses_jl: FS12G0226001301
+no_fak_jl:    
+tgl_fak_jl:   2026-09-16
+tgl_ord_jl:   2026-09-16
+is_deleted:   0
+sync_dt:      2026-09-16 15:56:22.253
+
+In PG without date filter: []
+--- Details for excess SO12G0226002943||FS12G0226001291 in CH:
+Row 1:
+──────
+no_ord_jl:    SO12G0226002943
+no_proses_jl: FS12G0226001291
+no_fak_jl:    
+tgl_fak_jl:   2026-09-15
+tgl_ord_jl:   2026-09-15
+is_deleted:   0
+sync_dt:      2026-09-15 12:49:07.497
+
+In PG without date filter: []
+--- Details for excess SO12R0226004299||FS12R0226000047 in CH:
+Row 1:
+──────
+no_ord_jl:    SO12R0226004299
+no_proses_jl: FS12R0226000047
+no_fak_jl:    
+tgl_fak_jl:   2026-09-09
+tgl_ord_jl:   2026-09-09
+is_deleted:   0
+sync_dt:      2026-09-09 20:09:23.307
+
+In PG without date filter: []
+--- Details for excess SO12R0226004312||FS12R0226000048 in CH:
+Row 1:
+──────
+no_ord_jl:    SO12R0226004312
+no_proses_jl: FS12R0226000048
+no_fak_jl:    
+tgl_fak_jl:   2026-09-10
+tgl_ord_jl:   2026-09-10
+is_deleted:   0
+sync_dt:      2026-09-10 12:51:35.631
+
+In PG without date filter: []
+--- Details for excess SO12G0226002962||FS12G0226001300 in CH:
+Row 1:
+──────
+no_ord_jl:    SO12G0226002962
+no_proses_jl: FS12G0226001300
+no_fak_jl:    
+tgl_fak_jl:   2026-09-16
+tgl_ord_jl:   2026-09-16
+is_deleted:   0
+sync_dt:      2026-09-16 15:30:07.609
+
+In PG without date filter: []
+--- Details for excess SO12R0226004298||FS12R0226000046 in CH:
+Row 1:
+──────
+no_ord_jl:    SO12R0226004298
+no_proses_jl: FS12R0226000046
+no_fak_jl:    
+tgl_fak_jl:   2026-09-09
+tgl_ord_jl:   2026-09-09
+is_deleted:   0
+sync_dt:      2026-09-09 20:07:50.619
+
+In PG without date filter: []
+
+==================================================
+=== 3. ANALYZING TRM-HARGA-POKOK-TRAN (TGT lebih 3) ===
+==================================================
+PG count: 4038763, CH count: 4038766 (Diff: 3)
+Excess in CH: {'PINDAH-GUDANG-KELUAR||MPG14G0226003775||||14G02||42711K59A12', 'PINDAH-GUDANG-KELUAR||MO00C0426010651||||00C04||082342MAK9LN0', 'PENERIMAAN-SPG||PC00C0426009733||-PC00C0426009733||00C04||082342MAK9LN0', 'PINDAH-GUDANG-KELUAR||MPG14G0126005493||||14G01||16450KZRB21'}
+Missing in CH: {'PINDAH-GUDANG-KELUAR||MPG14G0126005440||||14G01||16700K46N02'}
+--- Details for excess PINDAH-GUDANG-KELUAR||MPG14G0226003775||||14G02||42711K59A12 in CH:
+Row 1:
+──────
+kode_tran:   PINDAH-GUDANG-KELUAR
+no_tran:     MPG14G0226003775
+no_ref:      
+kode_cabang: 14G02
+kode_barang: 42711K59A12
+tgl_acc:     2026-09-04 09:45:28.819
+is_deleted:  0
+sync_dt:     2026-09-08 08:19:48.588
+
+In PG without date filter: []
+--- Details for excess PINDAH-GUDANG-KELUAR||MO00C0426010651||||00C04||082342MAK9LN0 in CH:
+Row 1:
+──────
+kode_tran:   PINDAH-GUDANG-KELUAR
+no_tran:     MO00C0426010651
+no_ref:      
+kode_cabang: 00C04
+kode_barang: 082342MAK9LN0
+tgl_acc:     2026-08-18 10:41:58.395
+is_deleted:  0
+sync_dt:     2026-09-08 08:19:48.588
+
+In PG without date filter: []
+--- Details for excess PENERIMAAN-SPG||PC00C0426009733||-PC00C0426009733||00C04||082342MAK9LN0 in CH:
+Row 1:
+──────
+kode_tran:   PENERIMAAN-SPG
+no_tran:     PC00C0426009733
+no_ref:      -PC00C0426009733
+kode_cabang: 00C04
+kode_barang: 082342MAK9LN0
+tgl_acc:     2026-08-18 10:39:27.977
+is_deleted:  0
+sync_dt:     2026-09-08 08:19:48.588
+
+In PG without date filter: []
+
+==================================================
+=== 4. ANALYZING TR-PENJUALAN-DETAIL (TGT lebih 33) ===
+==================================================
+PG count: 2844535, CH count: 2844582 (Diff: 47)
+Excess count in CH: 47
+Missing count in CH: 0
+Sample excess in CH: ['SO12G0226002962||FS12G0226001300||42601KPH900||01', 'SO12G0226002962||FS12G0226001300||91202GK4722||01', 'SO12G0226002962||FS12G0226001300||131A5KWN902||01', 'SO12G0226002943||FS12G0226001291||GSMF-GTZ-5S||01', 'SO14R0126005660||FJ14R012600008424||91204KWN901||01']
+--- Details for excess SO12G0226002962||FS12G0226001300||42601KPH900||01 in CH:
+Row 1:
+──────
+no_ord_jl:        SO12G0226002962
+no_proses_jl:     FS12G0226001300
+kode_barang:      42601KPH900
+kode_status_jual: 01
+tgl_ord_jl:       2026-09-16
+is_deleted:       0
+sync_dt:          2026-09-16 15:30:07.642
+
+In PG without date filter: []
+--- Details for excess SO12G0226002962||FS12G0226001300||91202GK4722||01 in CH:
+Row 1:
+──────
+no_ord_jl:        SO12G0226002962
+no_proses_jl:     FS12G0226001300
+kode_barang:      91202GK4722
+kode_status_jual: 01
+tgl_ord_jl:       2026-09-16
+is_deleted:       0
+sync_dt:          2026-09-16 15:30:07.642
+
+In PG without date filter: []
+--- Details for excess SO12G0226002962||FS12G0226001300||131A5KWN902||01 in CH:
+Row 1:
+──────
+no_ord_jl:        SO12G0226002962
+no_proses_jl:     FS12G0226001300
+kode_barang:      131A5KWN902
+kode_status_jual: 01
+tgl_ord_jl:       2026-09-16
+is_deleted:       0
+sync_dt:          2026-09-16 15:30:07.609
+
+In PG without date filter: []
+--- Details for excess SO12G0226002943||FS12G0226001291||GSMF-GTZ-5S||01 in CH:
+Row 1:
+──────
+no_ord_jl:        SO12G0226002943
+no_proses_jl:     FS12G0226001291
+kode_barang:      GSMF-GTZ-5S
+kode_status_jual: 01
+tgl_ord_jl:       2026-09-15
+is_deleted:       0
+sync_dt:          2026-09-15 12:49:07.498
+
+In PG without date filter: []
+--- Details for excess SO14R0126005660||FJ14R012600008424||91204KWN901||01 in CH:
+Row 1:
+──────
+no_ord_jl:        SO14R0126005660
+no_proses_jl:     FJ14R012600008424
+kode_barang:      91204KWN901
+kode_status_jual: 01
+tgl_ord_jl:       2026-09-16
+is_deleted:       0
+sync_dt:          2026-09-16 11:22:20.645
+
+In PG without date filter: []

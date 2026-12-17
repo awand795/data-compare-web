@@ -1,0 +1,1 @@
+SHOW CREATE TABLE dw_erp.cdc_p001_ssi_erp_sch_erp_ar_trd_pelunasan_piutang;

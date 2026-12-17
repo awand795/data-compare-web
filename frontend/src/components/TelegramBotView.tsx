@@ -88,6 +88,8 @@ interface TelegramContact {
   chatId: string;
   phoneNumber?: string;
   phone?: string;
+  email?: string;
+  emailVerified?: boolean;
   username?: string;
   firstName?: string;
   lastName?: string;
@@ -1781,21 +1783,21 @@ export const TelegramBotView: React.FC = () => {
                       rows={5}
                       value={formSqlQuery}
                       onChange={e => setFormSqlQuery(e.target.value)}
-                      placeholder="SELECT user_name, user_hp, pesan FROM your_table"
+                      placeholder="SELECT user_name, user_email, user_hp, pesan FROM your_table"
                       className="w-full font-mono text-xs bg-bg-editor border border-border-main rounded-lg p-3 text-text-main focus:outline-none"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-text-muted mb-1">
-                      Nama Kolom Nomor HP Penerima *
-                    </label>
-                    <input
-                      type="text"
-                      value={formPhoneColumn}
-                      onChange={e => setFormPhoneColumn(e.target.value)}
-                      placeholder="user_hp"
-                      className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs text-text-main focus:outline-none"
-                    />
+                  <div className="bg-sky-500/10 border border-sky-500/25 rounded-lg p-3 text-[11px] text-text-main space-y-1">
+                    <div className="font-bold text-sky-400">Kolom Penerima Otomatis (Fixed):</div>
+                    <p className="text-text-muted leading-relaxed">
+                      Sistem otomatis mencocokkan penerima secara berurutan dari kolom{' '}
+                      <code className="px-1 py-0.5 rounded bg-bg-editor text-sky-300 font-mono">user_email</code>{' '}
+                      &rarr;{' '}
+                      <code className="px-1 py-0.5 rounded bg-bg-editor text-sky-300 font-mono">user_chat_id</code>{' '}
+                      &rarr;{' '}
+                      <code className="px-1 py-0.5 rounded bg-bg-editor text-sky-300 font-mono">user_hp</code>{' '}
+                      (atau <code className="px-1 py-0.5 rounded bg-bg-editor text-sky-300 font-mono">nomor_hp</code>). Jika kolom sebelumnya kosong atau belum terdaftar di kontak, sistem otomatis fallback ke kolom berikutnya.
+                    </p>
                   </div>
                 </div>
               )}
@@ -2454,11 +2456,13 @@ export const TelegramBotView: React.FC = () => {
             const fullName = `${c.firstName || ''} ${c.lastName || ''}`.trim().toLowerCase();
             const username = (c.username || '').toLowerCase();
             const displayPhone = (c.phoneNumber || c.phone || '').toLowerCase();
+            const displayEmail = (c.email || '').toLowerCase();
             const chatId = (c.chatId || '').toLowerCase();
             return (
               fullName.includes(q) ||
               username.includes(q.replace(/^@/, '')) ||
               `@${username}`.includes(q) ||
+              displayEmail.includes(q) ||
               displayPhone.includes(q) ||
               (normalizedPhoneQuery !== q && displayPhone.includes(normalizedPhoneQuery)) ||
               chatId.includes(q)
@@ -2539,6 +2543,7 @@ export const TelegramBotView: React.FC = () => {
                   <thead>
                     <tr className="border-b border-border-main text-text-muted uppercase text-[10px]">
                       <th className="py-2.5 px-3 font-semibold">Nama Pengguna</th>
+                      <th className="py-2.5 px-3 font-semibold">Email (OTP)</th>
                       <th className="py-2.5 px-3 font-semibold">Nomor Telepon (HP)</th>
                       <th className="py-2.5 px-3 font-semibold">Chat ID Telegram</th>
                       <th className="py-2.5 px-3 font-semibold">Bot Terkait</th>
@@ -2555,6 +2560,24 @@ export const TelegramBotView: React.FC = () => {
                           <td className="py-3 px-3 font-semibold text-text-main">
                             {c.firstName || ''} {c.lastName || ''} {c.username ? `(@${c.username})` : ''}
                           </td>
+                          <td className="py-3 px-3 font-mono">
+                            {c.email ? (
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-text-main">{c.email}</span>
+                                {c.emailVerified ? (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/15 text-emerald-400">
+                                    ✓ Verified
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-400">
+                                    Menunggu OTP
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-text-muted/60 italic text-[11px]">-</span>
+                            )}
+                          </td>
                           <td className="py-3 px-3 font-mono text-sky-400">
                             {displayPhone ? (
                               <span>📱 {displayPhone}</span>
@@ -2569,14 +2592,20 @@ export const TelegramBotView: React.FC = () => {
                             {b?.name || 'Bot'}
                           </td>
                           <td className="py-3 px-3">
-                            <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-400">
-                              Terdaftar
-                            </span>
+                            {c.emailVerified || displayPhone ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/10 text-emerald-400">
+                                Terdaftar
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-400">
+                                Pending OTP
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-3 text-right">
                             <button
                               type="button"
-                              onClick={() => handleDeleteContact(c.id, `${c.firstName || ''} (${displayPhone || c.chatId})`.trim())}
+                              onClick={() => handleDeleteContact(c.id, `${c.firstName || ''} (${c.email || displayPhone || c.chatId})`.trim())}
                               title="Hapus Kontak"
                               className="p-1.5 hover:bg-rose-500/10 text-text-muted hover:text-rose-400 rounded transition-colors cursor-pointer"
                             >
@@ -2589,7 +2618,7 @@ export const TelegramBotView: React.FC = () => {
 
                     {filteredContacts.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-text-muted">
+                        <td colSpan={7} className="py-8 text-center text-text-muted">
                           {contacts.length === 0
                             ? <>Belum ada kontak terdaftar. Karyawan dapat membuka bot dan klik <b>/start</b> untuk mendaftarkan nomor HP mereka secara otomatis.</>
                             : 'Tidak ada kontak yang cocok dengan pencarian atau filter bot.'}
