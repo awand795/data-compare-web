@@ -10,8 +10,8 @@ Panduan ini bersifat **general & dinamis** sehingga bisa diterapkan untuk tabel,
 2. Bot meminta user mengetik **alamat email**.
 3. Sistem mengirim **kode OTP 6 digit** ke email tersebut (berlaku **1 jam**).
 4. User mengetikkan 6 digit OTP di Telegram -> status menjadi **Verified**.
-5. Setelah verified, bot menawarkan tombol opsional **`Yes, Bagikan Nomor HP`** / **`No`** (jika diabaikan, akun tetap aktif via email).
-6. **Kirim Ulang OTP (`/resend` atau tombol `🔄 Kirim Ulang OTP`)**: user harus mengetik ulang email, dengan rate limit **cooldown 60 detik** & maksimal **5x per jam**.
+5. Setelah verified, bot menawarkan tombol opsional **`✅ Yes, Bagikan Nomor HP`** / **`❌ No`** (jika diabaikan, akun tetap aktif via email).
+6. **Kirim Ulang OTP (`/resend` atau tombol `🔄 Kirim Ulang OTP`)**: user mengetik ulang email, dengan rate limit **cooldown 60 detik** & maksimal **5x per jam**.
 
 ---
 
@@ -41,94 +41,181 @@ Pada **Real-Time Watcher** dan **Telegram Scheduler**, saat Mode Penerima = **`D
 
 ## 4. Struktur Data Umum untuk Tombol Custom & Detail dari Tabel Lain
 
-Baik dari **Scheduler** maupun **Real-Time Watcher (`PG_LISTEN_NOTIFY` / `POLLING_WATERMARK`)**, sistem akan otomatis membaca 2 kolom/field JSON berikut jika tersedia di hasil query / payload:
+Baik dari **Scheduler** maupun **Real-Time Watcher (`PG_LISTEN_NOTIFY` / `POLLING_WATERMARK`)**, sistem otomatis membaca 2 kolom/field JSON berikut jika tersedia di hasil query / payload:
 
 | Nama Kolom | Tipe | Fungsi |
 | :--- | :--- | :--- |
 | `buttons` *(atau `reply_markup`)* | JSON Array 2D / JSON String | Susunan tombol inline di bawah pesan rekap (`[[tombol_baris_1], [tombol_kiri, tombol_kanan]]`) |
-| `button_details` *(atau `details`)* | JSON Object / JSON String | Peta `"key": "teks_detail"` untuk isi pesan saat masing-masing tombol diklik |
+| `button_details` *(atau `details`)* | JSON Object / JSON String | Peta `"key": "teks_detail"` berisi teks lengkap yang dikirim saat tombol dengan `"key"` tersebut diklik |
 
 ### Format Item Tombol di `buttons`
 - Tombol detail interaktif: `{"text": "Label Tombol", "key": "kunci_unik"}`
 - Tombol link eksternal: `{"text": "Buka Web", "url": "https://..."}`
 
-Saat user menekan tombol dengan `"key": "kunci_unik"`, bot otomatis mengedit pesan (`editMessageText`) menampilkan `button_details["kunci_unik"]` + tombol **`⬅️ Kembali ke Rekap`**.
+### Mekanisme Saat Tombol Diklik (Mendukung Data Panjang / Banyak Baris)
+- Saat pesan dikirim, Darkosync menyimpan seluruh isi `button_details` ke tabel `telegram_interactive_messages` dan hanya mengirim token pendek `d:<token>:<index>` ke `callback_data` Telegram (sehingga **aman dari batas 64 byte Telegram** meski isi detailnya sangat panjang).
+- Ketika user menekan tombol:
+  - Jika panjang teks detail **≤ 3.900 karakter**: bot mengedit pesan rekap (`editMessageText`) menampilkan detail + tombol **`⬅️ Kembali ke Rekap`**.
+  - Jika panjang teks detail **> 3.900 karakter** (misal hasil detail dari 8+ header beserta seluruh itemnya sangat panjang): bot otomatis memecah pesan menjadi beberapa bagian berurutan (`chunk_telegram_message`) dan **mengirimkan seluruh datanya secara utuh** tanpa terpotong, dengan tombol **`⬅️ Kembali ke Rekap`** di bagian terakhir.
 
 ---
 
-## 5. Pola SQL Dinamis Mengambil Detail dari Tabel Lain
+## 5. Pola SQL Lengkap: `COUNT` dari Tabel Header + Ambil Detail Lengkap dari Tabel Lain
 
-Agar tombol & detail **100% dinamis mengikuti data di database** (tanpa hardcode nama cabang/kategori di query), gunakan kombinasi:
-- **`STRING_AGG(...)`** pada tabel detail untuk menyusun daftar baris detail per grup.
-- **`jsonb_agg(...)`** untuk membentuk array `buttons` secara otomatis sejumlah grup yang ada.
-- **`jsonb_object_agg(...)`** untuk membentuk object `button_details` secara otomatis dari tabel detail lain.
+Misalkan skenario Anda:
+- Ada **Tabel Header**: `tabel_pengajuan_header` (`id_header`, `approver_id`, `grup`, `no_dokumen`, `pemohon`, `tanggal`, `status`) — misalnya di sini ada **8 pengajuan belum di-approve** (`status = 'PENDING'`).
+- Ada **Tabel Detail / Tabel Lain**: `tabel_pengajuan_detail` (`id_header`, `nama_barang`, `qty`, `satuan`, `nominal`) — berisi rincian item di dalam masing-masing header.
+- Ada **Tabel/View Penerima**: `tabel_user_rekap` (`user_id`, `user_email`, `user_chat_id`, `user_hp`).
 
-### Contoh Template Query Dinamis (Ambil Rekap + Detail dari Tabel Lain)
-
-Misalkan Anda punya:
-- Tabel/View penerima rekap: `tabel_user_rekap` (berisi `user_id`, `user_email`, `user_chat_id`, `user_hp`)
-- **Tabel lain** berisi item detail: `tabel_transaksi_detail` (berisi `approver_id`, `kategori`, `grup`, `kode_dokumen`, `pemohon`, `nominal`, `tanggal`, `status`)
+Berikut pola SQL lengkap dengan komentar jelas di setiap langkahnya:
 
 ```sql
-WITH detail_per_grup AS (
-    -- Ambil & format baris detail dari TABEL LAIN, dikelompokkan per user & grup/kategori
+WITH
+-- ============================================================================
+-- [STEP 1] COUNT & REKAP DARI TABEL HEADER
+-- Mengambil jumlah dokumen yang belum di-approve dari TABEL HEADER per grup
+-- (Contoh: hasilnya misal ada 8 dokumen PENDING di grup tertentu)
+-- ============================================================================
+header_count_per_grup AS (
     SELECT
-        d.approver_id,
-        d.grup AS group_key,
-        COUNT(*) AS total_item,
-        STRING_AGG(
-            format('• <b>%s</b> — %s (%s)', d.kode_dokumen, d.pemohon, d.tanggal),
-            E'\n'
-            ORDER BY d.tanggal DESC
-        ) AS detail_lines
-    FROM tabel_transaksi_detail d
-    WHERE d.status = 'PENDING'
-    GROUP BY d.approver_id, d.grup
+        h.approver_id,
+        h.grup AS group_key,
+        COUNT(DISTINCT h.id_header) AS total_header_pending
+    FROM tabel_pengajuan_header h
+    WHERE h.status = 'PENDING'
+    GROUP BY h.approver_id, h.grup
 ),
-rekap_per_user AS (
-    -- Gabungkan seluruh grup menjadi: teks rekap + array buttons + object button_details
+
+-- ============================================================================
+-- [STEP 2] SELECT & JOIN KE TABEL DETAIL / TABEL LAIN
+-- Mengambil seluruh rincian lengkap dari TABEL HEADER + TABEL DETAIL (tabel lain)
+-- agar saat tombol diklik, SEMUA detail item dari ke-8 header tersebut terkirim.
+-- ============================================================================
+detail_per_header AS (
     SELECT
-        g.approver_id,
-        SUM(g.total_item) AS grand_total,
+        h.approver_id,
+        h.grup AS group_key,
+        h.id_header,
+        h.no_dokumen,
+        h.pemohon,
+        h.tanggal,
+        -- Gabungkan semua baris dari TABEL DETAIL milik header ini menjadi list teks
+        COALESCE(
+            STRING_AGG(
+                format('   ◦ %s (%s %s) — Rp %s', d.nama_barang, d.qty, d.satuan, d.nominal),
+                E'\n'
+                ORDER BY d.nama_barang
+            ),
+            '   ◦ (Tidak ada baris detail)'
+        ) AS item_detail_text
+    FROM tabel_pengajuan_header h
+    -- >>> JOIN KE TABEL LAIN (tabel_pengajuan_detail) <<<
+    LEFT JOIN tabel_pengajuan_detail d
+        ON d.id_header = h.id_header
+    WHERE h.status = 'PENDING'
+    GROUP BY h.approver_id, h.grup, h.id_header, h.no_dokumen, h.pemohon, h.tanggal
+),
+
+-- Gabungkan seluruh header + detailnya per grup untuk isi teks ketika tombol diklik
+detail_per_grup AS (
+    SELECT
+        dh.approver_id,
+        dh.group_key,
         STRING_AGG(
-            format('📌 %s: <b>%s</b> pending', g.group_key, g.total_item),
+            format(
+                E'📄 <b>%s</b> | %s (%s)\n%s',
+                dh.no_dokumen,
+                dh.pemohon,
+                dh.tanggal,
+                dh.item_detail_text
+            ),
+            E'\n\n'
+            ORDER BY dh.tanggal DESC, dh.no_dokumen
+        ) AS full_detail_lines
+    FROM detail_per_header dh
+    GROUP BY dh.approver_id, dh.group_key
+),
+
+-- ============================================================================
+-- [STEP 3] GABUNGKAN COUNT HEADER + DETAIL LENGKAP MENJADI:
+--   - summary_lines  : teks ringkasan di pesan utama (menampilkan COUNT header)
+--   - buttons        : daftar tombol inline otomatis sejumlah grup yang ada
+--   - button_details : isi lengkap dari TABEL LAIN untuk masing-masing tombol
+-- ============================================================================
+rekap_per_user AS (
+    SELECT
+        hc.approver_id,
+        SUM(hc.total_header_pending) AS grand_total_pending,
+
+        -- Teks ringkasan di pesan utama, misal: "📌 Pembelian: 8 belum approve"
+        STRING_AGG(
+            format('📌 %s: <b>%s</b> belum di-approve', hc.group_key, hc.total_header_pending),
             E'\n'
-            ORDER BY g.group_key
+            ORDER BY hc.group_key
         ) AS summary_lines,
-        -- Tombol otomatis terbentuk sesuai jumlah grup yang punya data (1 tombol per baris)
+
+        -- Tombol otomatis terbentuk sesuai jumlah grup (1 tombol per baris)
+        -- Nilai 'key' harus sama persis dengan key di button_details di bawah
         jsonb_agg(
             jsonb_build_array(
                 jsonb_build_object(
-                    'text', format('🔍 %s (%s)', g.group_key, g.total_item),
-                    'key', g.group_key
+                    'text', format('🔍 %s (%s)', hc.group_key, hc.total_header_pending),
+                    'key', hc.group_key
                 )
             )
-            ORDER BY g.group_key
+            ORDER BY hc.group_key
         ) || jsonb_build_array(
             jsonb_build_array(jsonb_build_object('text', '❓ Help', 'key', 'help'))
         ) AS buttons,
-        -- Detail otomatis terbentuk sesuai key tombol masing-masing
+
+        -- Isi detail lengkap yang diambil dari TABEL HEADER + TABEL DETAIL (Step 2)
         jsonb_object_agg(
-            g.group_key,
-            format(E'📋 <b>Detail %s (%s item)</b>\n\n%s', g.group_key, g.total_item, g.detail_lines)
+            hc.group_key,
+            format(
+                E'📋 <b>Detail %s (%s dokumen belum approve)</b>\n\n%s',
+                hc.group_key,
+                hc.total_header_pending,
+                dg.full_detail_lines
+            )
         ) || jsonb_build_object(
-            'help', E'❓ <b>Panduan</b>\nKlik salah satu tombol di atas untuk melihat rincian data dari tabel detail.'
+            'help', E'❓ <b>Panduan</b>\nKlik salah satu tombol di atas untuk melihat seluruh rincian dokumen & item detail.'
         ) AS button_details
-    FROM detail_per_grup g
-    GROUP BY g.approver_id
+    FROM header_count_per_grup hc
+    JOIN detail_per_grup dg
+        ON dg.approver_id = hc.approver_id
+       AND dg.group_key   = hc.group_key
+    GROUP BY hc.approver_id
 )
+
+-- ============================================================================
+-- [STEP 4] SELECT FINAL UNTUK DARKOSYNC (Scheduler / Watcher)
+-- Kolom penerima (user_email, user_chat_id, user_hp) + pesan + buttons + button_details
+-- ============================================================================
 SELECT
     u.user_email,
     u.user_chat_id,
     u.user_hp,
-    format(E'📊 <b>Rekap Pending: %s</b>\n\n%s', r.grand_total, r.summary_lines) AS pesan,
+    format(
+        E'📊 <b>Rekap Approval Pending: %s Dokumen</b>\n\n%s\n\n<i>Klik tombol di bawah untuk melihat detail lengkap:</i>',
+        r.grand_total_pending,
+        r.summary_lines
+    ) AS pesan,
     r.buttons,
     r.button_details
 FROM rekap_per_user r
-JOIN tabel_user_rekap u ON u.user_id = r.approver_id;
+JOIN tabel_user_rekap u
+    ON u.user_id = r.approver_id;
 ```
 
-> **Tips Grid 2 Kolom Otomatis:** Jika ingin tombol tampil **2 kolom per baris** secara dinamis (seperti grid kategori), cukup kelompokkan index baris dengan `(ROW_NUMBER() OVER (...) - 1) / 2` lalu `jsonb_agg` dua kali!
+### Tips Tambahan
+1. **Satu Tombol Gabungan untuk Semua 8 Header (Tanpa Pecah per Grup):**
+   Jika rekap Anda hanya 1 angka total (misal `"Total: 8 dokumen belum di-approve"`) dan hanya butuh **1 tombol** `"📋 Lihat Semua Detail (8)"`:
+   - `buttons`: `jsonb_build_array(jsonb_build_array(jsonb_build_object('text', format('📋 Lihat Semua Detail (%s)', total_header_pending), 'key', 'all_detail')))`
+   - `button_details`: `jsonb_build_object('all_detail', full_detail_lines)`
+2. **Grid 2 Kolom Otomatis:**
+   Jika tombol grupnya banyak dan ingin tampil **2 tombol per baris**, beri nomor urut `ROW_NUMBER() OVER (PARTITION BY approver_id ORDER BY group_key) AS rn`, kelompokkan dengan `(rn - 1) / 2` menggunakan `jsonb_agg` di CTE dalam, lalu `jsonb_agg` lagi di CTE luar.
+3. **Batas Panjang Pesan Detail:**
+   Jika semua baris dari 8 header + detailnya digabung melebihi 3.900 karakter, bot **tidak membuang data** — Darkosync otomatis memecah teks menjadi `[Bagian 1/N]` ... `[Bagian N/N]` sehingga seluruh data tetap terkirim.
 
 ---
 
@@ -138,7 +225,7 @@ JOIN tabel_user_rekap u ON u.user_id = r.approver_id;
 Gunakan cara ini jika Anda ingin kirim rekap terjadwal (misal tiap jam / setiap pagi) atau trigger mengisi tabel rekap lalu Scheduler mengirimkannya:
 1. Buka menu **Telegram -> Jadwal & Kirim**.
 2. Pilih **Mode Penerima**: `Dari Kolom Tabel / JSON (Dynamic)`.
-3. Masukkan **SQL Query** menggunakan pola `WITH detail_per_grup ...` di atas (yang menghasilkan kolom `user_email`, `user_chat_id`, `user_hp`, `pesan`, `buttons`, `button_details`).
+3. Masukkan **SQL Query** menggunakan pola Step 1–4 di atas (menghasilkan kolom `user_email`, `user_chat_id`, `user_hp`, `pesan`, `buttons`, `button_details`).
 4. Isi **Template Pesan**: `{{pesan}}`.
 5. Atur **Cron Schedule** (atau jalankan manual dengan tombol **Kirim Sekarang**).
 
@@ -151,9 +238,9 @@ Gunakan cara ini jika setiap ada `INSERT`/`UPDATE` dari database trigger harus l
 2. **Di Darkosync -> Telegram -> Real-Time Watcher**:
    - **Tipe Watcher**: `PostgreSQL LISTEN/NOTIFY`
    - **Nama Channel**: `notifikasi_rekap`
-   - **Query Lookup ke View**: masukkan query `SELECT ... WHERE u.user_id = :approver_id` (menggunakan pola `WITH detail_per_grup ...` di atas untuk mengambil detail terbaru dari tabel lain).
+   - **Query Lookup ke View**: masukkan query Step 1–4 di atas dengan filter `WHERE u.user_id = :approver_id` (di CTE `header_count_per_grup` & `detail_per_header` bisa langsung filter `AND h.approver_id = :approver_id` agar lebih cepat).
    - **Template Pesan**: `{{pesan}}`
    - **Mode Penerima**: `Dari Kolom Tabel / JSON (Dynamic)`
    - Simpan & aktifkan Watcher.
 
-Dengan kedua cara di atas, **Scheduler** maupun **Watcher** sama-sama bisa mengirim pesan rekap dengan tombol dinamis dan menampilkan detail langsung dari tabel lain saat tombol diklik.
+Dengan kedua cara di atas, **Scheduler** maupun **Watcher** sama-sama bisa menghitung `COUNT` dari tabel header, menampilkan tombol interaktif, dan mengirim seluruh detail lengkap dari tabel lain saat tombol diklik.
