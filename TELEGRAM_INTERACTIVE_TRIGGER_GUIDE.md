@@ -244,3 +244,57 @@ Gunakan cara ini jika setiap ada `INSERT`/`UPDATE` dari database trigger harus l
    - Simpan & aktifkan Watcher.
 
 Dengan kedua cara di atas, **Scheduler** maupun **Watcher** sama-sama bisa menghitung `COUNT` dari tabel header, menampilkan tombol interaktif, dan mengirim seluruh detail lengkap dari tabel lain saat tombol diklik.
+
+---
+
+## 7. Tombol Bersarang Multi-Level (Nested Inline Buttons — Unlimited Depth)
+
+Darkosync mendukung **menu tombol bertingkat (nested inline buttons)** hingga beberapa level (Level 1 &rarr; Level 2 &rarr; Level 3 &rarr; dst.).
+
+Caranya, pada `button_details`, isi value dari sebuah `key` bukan hanya string teks, melainkan **JSON object** berisi `"text"` dan `"buttons"`:
+
+- `"text"`: Teks pesan HTML yang tampil saat tombol tersebut diklik.
+- `"buttons"`: Array 2D tombol lanjutan yang muncul di dalam layar tersebut.
+- **Navigasi Kembali**:
+  - Gunakan `"key": "__back__"` untuk kembali ke **Pesan Utama / Rekap (Level 1)**.
+  - Gunakan `"key": "nama_key_parent"` untuk kembali ke layar **Level sebelumnya** (misalnya kembali dari Detail Cabang ke Daftar Cabang).
+
+### Contoh Struktur Nested Multi-Level (Level 1 &rarr; Level 2 &rarr; Level 3)
+
+```json
+// Kolom `buttons` (Pesan Utama / Level 1)
+[
+  [{"text": "🔍 Lihat Daftar Cabang Baru (+2)", "key": "daftar_cabang"}],
+  [{"text": "❓ Panduan", "key": "help"}]
+]
+```
+
+```json
+// Kolom `button_details` (Level 2 & Level 3)
+{
+  "daftar_cabang": {
+    "text": "📋 <b>DAFTAR CABANG BARU HARI INI (+2)</b>\nPilih cabang untuk lihat detail:",
+    "buttons": [
+      [{"text": "🏢 C001 — Jakarta", "key": "cab_C001"}],
+      [{"text": "🏢 C002 — Bandung", "key": "cab_C002"}],
+      [{"text": "⬅️ Kembali ke Rekap", "key": "__back__"}]
+    ]
+  },
+  "cab_C001": {
+    "text": "🏢 <b>DETAIL CABANG C001</b>\nNama: Jakarta\nKota: Jakarta Pusat",
+    "buttons": [
+      [{"text": "👥 Lihat Karyawan Cabang", "key": "emp_C001"}],
+      [{"text": "⬅️ Kembali ke Daftar Cabang", "key": "daftar_cabang"}],
+      [{"text": "🏠 Kembali ke Rekap", "key": "__back__"}]
+    ]
+  },
+  "emp_C001": {
+    "text": "👥 <b>Karyawan C001</b>\n1. Budi\n2. Siti",
+    "buttons": [
+      [{"text": "⬅️ Kembali ke Detail Cabang", "key": "cab_C001"}],
+      [{"text": "🏠 Kembali ke Rekap", "key": "__back__"}]
+    ]
+  },
+  "help": "❓ <b>Panduan</b>\nKlik tombol untuk menelusuri daftar dan detail data."
+}
+```
