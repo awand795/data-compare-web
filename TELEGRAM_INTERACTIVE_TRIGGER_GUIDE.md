@@ -259,42 +259,173 @@ Caranya, pada `button_details`, isi value dari sebuah `key` bukan hanya string t
   - Gunakan `"key": "__back__"` untuk kembali ke **Pesan Utama / Rekap (Level 1)**.
   - Gunakan `"key": "nama_key_parent"` untuk kembali ke layar **Level sebelumnya** (misalnya kembali dari Detail Cabang ke Daftar Cabang).
 
-### Contoh Struktur Nested Multi-Level (Level 1 &rarr; Level 2 &rarr; Level 3)
+### Contoh Lengkap SQL Dinamis Nested Multi-Level (Ambil Data dari Tabel Lain) + Trigger PostgreSQL
 
-```json
-// Kolom `buttons` (Pesan Utama / Level 1)
-[
-  [{"text": "🔍 Lihat Daftar Cabang Baru (+2)", "key": "daftar_cabang"}],
-  [{"text": "❓ Panduan", "key": "help"}]
-]
+Misalkan Anda memiliki 2 tabel yang saling berelasi:
+- **Tabel Utama (`tabel_cabang`)**: berisi cabang baru (`kode_cabang`, `nama_cabang`, `kota`, `input_dt`).
+- **Tabel Lain (`tabel_karyawan`)**: berisi daftar karyawan di cabang tersebut (`kode_cabang`, `nama_karyawan`, `jabatan`).
+
+Alur interaktifnya:
+- **Level 1 (Rekap Utama)**: Hanya 2 tombol — **`🔍 Lihat Daftar Cabang Baru (+N)`** & **`❓ Panduan`**.
+- **Level 2 (Daftar Cabang)**: Diambil dinamis dari `tabel_cabang`, berisi daftar cabang + tombol per cabang (`🏢 C001 — Jakarta`).
+- **Level 3 (Detail Cabang)**: Menampilkan info cabang + tombol **`👥 Lihat Karyawan Cabang`** + tombol kembali ke Level 2 / Level 1.
+- **Level 4 (Daftar Karyawan — dari Tabel Lain)**: Diambil dinamis via `LEFT JOIN` / `STRING_AGG` ke `tabel_karyawan`!
+
+#### A. Fungsi Trigger PostgreSQL (`AFTER INSERT` pada `tabel_cabang`)
+
+```sql
+-- 1. Buat fungsi trigger yang mengirim event pg_notify setiap ada cabang baru masuk
+CREATE OR REPLACE FUNCTION fn_notify_cabang_baru()
+RETURNS TRIGGER AS $$
+BEGIN
+    -- Kirim JSON berisi kode_cabang baru ke channel 'notifikasi_cabang_baru'
+    PERFORM pg_notify(
+        'notifikasi_cabang_baru',
+        json_build_object('kode_cabang', NEW.kode_cabang)::text
+    );
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- 2. Pasang trigger pada tabel_cabang
+DROP TRIGGER IF EXISTS trg_notify_cabang_baru ON tabel_cabang;
+CREATE TRIGGER trg_notify_cabang_baru
+AFTER INSERT ON tabel_cabang
+FOR EACH ROW
+EXECUTE FUNCTION fn_notify_cabang_baru();
 ```
 
-```json
-// Kolom `button_details` (Level 2 & Level 3)
-{
-  "daftar_cabang": {
-    "text": "📋 <b>DAFTAR CABANG BARU HARI INI (+2)</b>\nPilih cabang untuk lihat detail:",
-    "buttons": [
-      [{"text": "🏢 C001 — Jakarta", "key": "cab_C001"}],
-      [{"text": "🏢 C002 — Bandung", "key": "cab_C002"}],
-      [{"text": "⬅️ Kembali ke Rekap", "key": "__back__"}]
-    ]
-  },
-  "cab_C001": {
-    "text": "🏢 <b>DETAIL CABANG C001</b>\nNama: Jakarta\nKota: Jakarta Pusat",
-    "buttons": [
-      [{"text": "👥 Lihat Karyawan Cabang", "key": "emp_C001"}],
-      [{"text": "⬅️ Kembali ke Daftar Cabang", "key": "daftar_cabang"}],
-      [{"text": "🏠 Kembali ke Rekap", "key": "__back__"}]
-    ]
-  },
-  "emp_C001": {
-    "text": "👥 <b>Karyawan C001</b>\n1. Budi\n2. Siti",
-    "buttons": [
-      [{"text": "⬅️ Kembali ke Detail Cabang", "key": "cab_C001"}],
-      [{"text": "🏠 Kembali ke Rekap", "key": "__back__"}]
-    ]
-  },
-  "help": "❓ <b>Panduan</b>\nKlik tombol untuk menelusuri daftar dan detail data."
-}
+#### B. Query Lookup Watcher (`SELECT` Dinamis Nested ke Tabel Lain)
+
+Masukkan query berikut di kolom **Query Lookup ke View** pada Real-Time Watcher (channel: `notifikasi_cabang_baru`, Template Pesan: `{{pesan}}`):
+
+```sql
+WITH cabang_hari_ini AS (
+    -- [STEP 1] Ambil semua cabang yang baru masuk hari ini (atau yang baru di-INSERT oleh trigger)
+    SELECT
+        c.kode_cabang,
+        c.nama_cabang,
+        COALESCE(c.kota, '-') AS kota,
+        TO_CHAR(COALESCE(c.input_dt, CURRENT_TIMESTAMP), 'DD Mon YYYY HH24:MI') AS waktu_input,
+        (c.kode_cabang = :kode_cabang) AS is_latest
+    FROM tabel_cabang c
+    WHERE COALESCE(c.input_dt, CURRENT_TIMESTAMP)::date = CURRENT_DATE
+       OR c.kode_cabang = :kode_cabang
+    ORDER BY c.input_dt ASC NULLS LAST, c.kode_cabang ASC
+),
+karyawan_per_cabang AS (
+    -- [STEP 2] SELECT ke TABEL LAIN (tabel_karyawan) untuk isi Level 4 (daftar karyawan per cabang)
+    SELECT
+        k.kode_cabang,
+        COUNT(*) AS total_karyawan,
+        STRING_AGG(
+            format('• <b>%s</b> — %s', k.nama_karyawan, k.jabatan),
+            E'\n'
+            ORDER BY k.nama_karyawan
+        ) AS daftar_karyawan
+    FROM tabel_karyawan k
+    WHERE k.kode_cabang IN (SELECT kode_cabang FROM cabang_hari_ini)
+    GROUP BY k.kode_cabang
+),
+cabang_lengkap AS (
+    -- [STEP 3] Gabungkan data cabang (Level 3) + data karyawan dari tabel lain (Level 4)
+    SELECT
+        ROW_NUMBER() OVER () AS no_urut,
+        c.kode_cabang,
+        c.nama_cabang,
+        c.kota,
+        c.waktu_input,
+        c.is_latest,
+        COALESCE(kp.total_karyawan, 0) AS total_karyawan,
+        COALESCE(kp.daftar_karyawan, '<i>Belum ada data karyawan di cabang ini.</i>') AS daftar_karyawan
+    FROM cabang_hari_ini c
+    LEFT JOIN karyawan_per_cabang kp ON kp.kode_cabang = c.kode_cabang
+),
+summary AS (
+    SELECT
+        COUNT(*) AS total_cabang,
+        MAX(CASE WHEN is_latest THEN format('• <code>%s</code> — <b>%s</b> (%s)', kode_cabang, nama_cabang, kota) END) AS cabang_terbaru,
+
+        -- [LEVEL 1] Tombol awal di pesan rekap: hanya 2 tombol utama
+        jsonb_build_array(
+            jsonb_build_array(
+                jsonb_build_object('text', format('🔍 Lihat Daftar Cabang Baru (+%s)', COUNT(*)), 'key', 'daftar_cabang')
+            ),
+            jsonb_build_array(
+                jsonb_build_object('text', '❓ Panduan', 'key', 'help')
+            )
+        ) AS buttons,
+
+        -- Gabungkan definisi layar Level 2, Level 3, dan Level 4 ke dalam button_details
+        (
+            -- [LEVEL 2] Layar daftar cabang (berisi tombol dinamis untuk tiap cabang)
+            jsonb_build_object(
+                'daftar_cabang',
+                jsonb_build_object(
+                    'text',
+                    format(
+                        E'📋 <b>DAFTAR CABANG BARU HARI INI (+%s)</b>\n━━━━━━━━━━━━━━━━━━━━\n%s\n\n👇 <i>Pilih cabang untuk melihat detail:</i>',
+                        COUNT(*),
+                        STRING_AGG(format('%s. <code>%s</code> — <b>%s</b> (%s)', no_urut, kode_cabang, nama_cabang, kota), E'\n')
+                    ),
+                    'buttons',
+                    jsonb_agg(
+                        jsonb_build_array(
+                            jsonb_build_object('text', format('🏢 %s — %s', kode_cabang, nama_cabang), 'key', 'cab_' || kode_cabang)
+                        )
+                    ) || jsonb_build_array(
+                        jsonb_build_array(jsonb_build_object('text', '⬅️ Kembali ke Rekap', 'key', '__back__'))
+                    )
+                ),
+                'help',
+                E'❓ <b>Panduan</b>\nKlik <b>🔍 Lihat Daftar Cabang Baru</b> untuk menelusuri cabang baru beserta daftar karyawannya.'
+            )
+            -- [LEVEL 3] Layar detail tiap cabang (punya tombol ke Level 4: Daftar Karyawan)
+            || jsonb_object_agg(
+                'cab_' || kode_cabang,
+                jsonb_build_object(
+                    'text',
+                    format(
+                        E'🏢 <b>DETAIL CABANG</b>\n━━━━━━━━━━━━━━━━━━━━\n📌 <b>Kode:</b> <code>%s</code>\n🏷 <b>Nama:</b> <b>%s</b>\n📍 <b>Kota:</b> %s\n🕒 <b>Waktu Input:</b> %s\n👥 <b>Total Karyawan:</b> %s orang',
+                        kode_cabang, nama_cabang, kota, waktu_input, total_karyawan
+                    ),
+                    'buttons',
+                    jsonb_build_array(
+                        jsonb_build_array(jsonb_build_object('text', format('👥 Lihat Karyawan (%s)', total_karyawan), 'key', 'emp_' || kode_cabang)),
+                        jsonb_build_array(jsonb_build_object('text', '⬅️ Kembali ke Daftar Cabang', 'key', 'daftar_cabang')),
+                        jsonb_build_array(jsonb_build_object('text', '🏠 Kembali ke Rekap', 'key', '__back__'))
+                    )
+                )
+            )
+            -- [LEVEL 4] Layar daftar karyawan cabang (hasil SELECT dari tabel_karyawan)
+            || jsonb_object_agg(
+                'emp_' || kode_cabang,
+                jsonb_build_object(
+                    'text',
+                    format(
+                        E'👥 <b>KARYAWAN CABANG %s — %s</b>\n━━━━━━━━━━━━━━━━━━━━\n%s',
+                        kode_cabang, nama_cabang, daftar_karyawan
+                    ),
+                    'buttons',
+                    jsonb_build_array(
+                        jsonb_build_array(jsonb_build_object('text', '⬅️ Kembali ke Detail Cabang', 'key', 'cab_' || kode_cabang)),
+                        jsonb_build_array(jsonb_build_object('text', '🏠 Kembali ke Rekap', 'key', '__back__'))
+                    )
+                )
+            )
+        ) AS button_details
+    FROM cabang_lengkap
+)
+-- [FINAL SELECT] Kirim ke user_hp / user_email / user_chat_id
+SELECT
+    '6282362851796' AS user_hp,
+    format(
+        E'🏢 <b>PENAMBAHAN CABANG BARU (+%s Hari Ini)</b>\n━━━━━━━━━━━━━━━━━━━━\n✨ <b>Cabang Baru Masuk:</b>\n%s\n\n👇 <i>Klik tombol di bawah untuk melihat daftar cabang baru:</i>',
+        total_cabang,
+        COALESCE(cabang_terbaru, '-')
+    ) AS pesan,
+    buttons::text AS buttons,
+    button_details::text AS button_details
+FROM summary
+WHERE total_cabang > 0;
 ```
