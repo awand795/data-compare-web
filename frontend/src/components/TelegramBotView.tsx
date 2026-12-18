@@ -2506,7 +2506,7 @@ export const TelegramBotView: React.FC = () => {
                     type="text"
                     value={contactSearchQuery}
                     onChange={e => { setContactSearchQuery(e.target.value); setContactPage(1); }}
-                    placeholder="Cari nama, @username, nomor HP (08.../628...), atau Chat ID..."
+                    placeholder="Cari nama, email, @username, nomor HP (08.../628...), atau Chat ID..."
                     className="w-full bg-bg-editor border border-border-main rounded-lg pl-8 pr-8 py-1.5 text-xs text-text-main outline-none focus:border-sky-500"
                   />
                   {contactSearchQuery && (
@@ -3298,10 +3298,9 @@ export const TelegramBotView: React.FC = () => {
                         <th className="py-2.5 px-3 font-semibold">Nama Bot Telegram</th>
                         <th className="py-2.5 px-3 font-semibold">Notifikasi / Jadwal</th>
                         <th className="py-2.5 px-3 font-semibold">Penerima</th>
+                        <th className="py-2.5 px-3 font-semibold">Preview</th>
                         <th className="py-2.5 px-3 font-semibold">Status</th>
-                        <th className="py-2.5 px-3 font-semibold">Isi Pesan</th>
                         <th className="py-2.5 px-3 font-semibold">Rincian / Error</th>
-                        <th className="py-2.5 px-3 font-semibold text-right">Aksi</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border-main/50">
@@ -3341,6 +3340,21 @@ export const TelegramBotView: React.FC = () => {
                               )}
                             </td>
                             <td className="py-3 px-3 whitespace-nowrap">
+                              {log.messageText && log.messageText !== '-' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedLogModal(log)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-[11px] font-bold border border-sky-500/30 transition-colors cursor-pointer shadow-sm"
+                                  title="Lihat rincian pesan lengkap"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  Preview
+                                </button>
+                              ) : (
+                                <span className="text-text-muted text-[11px]">-</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 whitespace-nowrap">
                               {isSuccess ? (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
                                   <CheckCircle2 className="w-3 h-3" />
@@ -3357,34 +3371,10 @@ export const TelegramBotView: React.FC = () => {
                                 </span>
                               )}
                             </td>
-                            <td className="py-3 px-3 max-w-xs truncate" title={log.messageText || '-'}>
-                              {log.messageText && log.messageText !== '-' ? (
-                                <div className="text-[11px] text-text-muted font-mono truncate max-w-xs bg-bg-editor px-2 py-1 rounded border border-border-main/50">
-                                  {log.messageText}
-                                </div>
-                              ) : (
-                                <span className="text-text-muted text-[11px]">-</span>
-                              )}
-                            </td>
                             <td className="py-3 px-3 text-[11px] max-w-xs truncate" title={log.details || '-'}>
                               <span className={isFailed ? "text-rose-400 font-medium" : "text-text-muted"}>
                                 {log.details || '-'}
                               </span>
-                            </td>
-                            <td className="py-3 px-3 text-right whitespace-nowrap">
-                              {log.messageText && log.messageText !== '-' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedLogModal(log)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-[11px] font-bold border border-sky-500/30 transition-colors cursor-pointer shadow-sm"
-                                  title="Lihat rincian pesan lengkap"
-                                >
-                                  <Eye className="w-3 h-3" />
-                                  Rincian
-                                </button>
-                              ) : (
-                                <span className="text-text-muted text-[11px]">-</span>
-                              )}
                             </td>
                           </tr>
                         );
@@ -3392,7 +3382,7 @@ export const TelegramBotView: React.FC = () => {
 
                       {filteredLogs.length === 0 && (
                         <tr>
-                          <td colSpan={8} className="py-12 text-center text-text-muted space-y-2">
+                          <td colSpan={7} className="py-12 text-center text-text-muted space-y-2">
                             <History className="w-8 h-8 text-text-muted/30 mx-auto" />
                             <p className="font-semibold text-text-main text-xs">Tidak Ada Log Pesan yang Sesuai</p>
                             <p className="text-[11px] text-text-muted">
@@ -5131,10 +5121,9 @@ echo $response;`;
                     <th className="py-2.5 px-3 font-semibold">No</th>
                     <th className="py-2.5 px-3 font-semibold">Nama Penerima</th>
                     <th className="py-2.5 px-3 font-semibold">Nomor HP</th>
+                    <th className="py-2.5 px-3 font-semibold">Preview</th>
                     <th className="py-2.5 px-3 font-semibold">Status</th>
-                    <th className="py-2.5 px-3 font-semibold">Isi Pesan</th>
                     <th className="py-2.5 px-3 font-semibold">Keterangan / Error</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Preview</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border-main/50">
@@ -5158,6 +5147,21 @@ echo $response;`;
                           )}
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
+                          {item.messageText && item.messageText !== '-' ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedLogModal(item)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-[10px] font-bold border border-sky-500/30 transition-colors cursor-pointer"
+                              title="Lihat rincian pesan lengkap"
+                            >
+                              <Eye className="w-3 h-3" />
+                              Lihat Pesan
+                            </button>
+                          ) : (
+                            <span className="text-text-muted text-[11px]">-</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
                           {isSuccess ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
                               <CheckCircle2 className="w-3 h-3" />
@@ -5174,34 +5178,10 @@ echo $response;`;
                             </span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 max-w-xs truncate" title={item.messageText || '-'}>
-                          {item.messageText && item.messageText !== '-' ? (
-                            <div className="text-[11px] text-text-muted font-mono truncate max-w-xs bg-bg-editor px-2 py-1 rounded border border-border-main/50">
-                              {item.messageText}
-                            </div>
-                          ) : (
-                            <span className="text-text-muted text-[11px]">-</span>
-                          )}
-                        </td>
                         <td className="py-2.5 px-3 text-[11px] max-w-xs truncate" title={item.details || '-'}>
                           <span className={isFailed ? "text-rose-400 font-medium" : "text-text-muted"}>
                             {item.details || '-'}
                           </span>
-                        </td>
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          {item.messageText && item.messageText !== '-' ? (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedLogModal(item)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 text-[10px] font-bold border border-sky-500/30 transition-colors cursor-pointer"
-                              title="Lihat rincian pesan lengkap"
-                            >
-                              <Eye className="w-3 h-3" />
-                              Lihat Pesan
-                            </button>
-                          ) : (
-                            <span className="text-text-muted text-[11px]">-</span>
-                          )}
                         </td>
                       </tr>
                     );
@@ -5209,7 +5189,7 @@ echo $response;`;
 
                   {modalFilteredRecipients.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-text-muted space-y-1">
+                      <td colSpan={6} className="py-10 text-center text-text-muted space-y-1">
                         <Users className="w-6 h-6 text-text-muted/30 mx-auto" />
                         <p className="font-semibold text-text-main text-xs">Tidak Ada Penerima</p>
                         <p className="text-[11px] text-text-muted">Tidak ada data penerima yang cocok dengan filter saat ini.</p>
