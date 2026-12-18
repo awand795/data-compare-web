@@ -231,9 +231,27 @@ Gunakan cara ini jika Anda ingin kirim rekap terjadwal (misal tiap jam / setiap 
 
 ### B. Pakai **Real-Time Watcher (`PG_LISTEN_NOTIFY`)** (Cocok untuk Trigger Instan saat Data Berubah)
 Gunakan cara ini jika setiap ada `INSERT`/`UPDATE` dari database trigger harus langsung mengirim rekap + tombol detail terbaru dari tabel lain:
-1. **Di Trigger PostgreSQL**, cukup kirim ID user/dokumen yang berubah:
+1. **Di Trigger PostgreSQL** (`AFTER INSERT OR UPDATE` pada `tabel_transaksi_header`), buat fungsi + trigger lengkap seperti berikut:
    ```sql
-   PERFORM pg_notify('notifikasi_rekap', json_build_object('approver_id', NEW.approver_id)::text);
+   -- 1. Buat fungsi trigger yang mengirim event pg_notify setiap ada perubahan data approval
+   CREATE OR REPLACE FUNCTION fn_notify_rekap()
+   RETURNS TRIGGER AS $$
+   BEGIN
+       -- Kirim approver_id ke channel 'notifikasi_rekap' agar Watcher langsung melakukan query lookup terbaru
+       PERFORM pg_notify(
+           'notifikasi_rekap',
+           json_build_object('approver_id', NEW.approver_id)::text
+       );
+       RETURN NEW;
+   END;
+   $$ LANGUAGE plpgsql;
+
+   -- 2. Pasang trigger pada tabel header transaksi
+   DROP TRIGGER IF EXISTS trg_notify_rekap ON tabel_transaksi_header;
+   CREATE TRIGGER trg_notify_rekap
+   AFTER INSERT OR UPDATE ON tabel_transaksi_header
+   FOR EACH ROW
+   EXECUTE FUNCTION fn_notify_rekap();
    ```
 2. **Di Darkosync -> Telegram -> Real-Time Watcher**:
    - **Tipe Watcher**: `PostgreSQL LISTEN/NOTIFY`
