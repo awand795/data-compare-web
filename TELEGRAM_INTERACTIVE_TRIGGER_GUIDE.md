@@ -51,6 +51,102 @@ Baik dari **Scheduler** maupun **Real-Time Watcher (`PG_LISTEN_NOTIFY` / `POLLIN
 ### Format Item Tombol di `buttons`
 - Tombol detail interaktif: `{"text": "Label Tombol", "key": "kunci_unik"}`
 - Tombol link eksternal: `{"text": "Buka Web", "url": "https://..."}`
+- Tombol kembali ke pesan utama (Level 1): `{"text": "⬅️ Kembali ke Rekap", "key": "__back__"}`
+
+### Perbedaan `buttons` vs `button_details`
+
+| | `buttons` | `button_details` |
+| :--- | :--- | :--- |
+| **Peran** | **Wujud tombol** yang tampil di pesan pertama (Level 1) | **Isi / respon** yang muncul **saat tombol diklik** |
+| **Bentuk JSON** | **Array 2D** (`[ [tombol], [tombol] ]`) | **Object / kamus** (`{ "key": isi }`) |
+| **Fungsi SQL** | `jsonb_build_array` / `jsonb_agg` | `jsonb_build_object` / `jsonb_object_agg` |
+| **Isi utama** | `text` (label tombol) + `key` (ID penghubung) | `"key": "teks"` (1 level) **atau** `"key": { "text": "...", "buttons": [...] }` (nested) |
+
+> **Analoginya:** `buttons` adalah **daftar tombol di menu**, sedangkan `button_details` adalah **halaman tujuan** masing-masing tombol yang dihubungkan oleh **`key` yang sama**.
+
+### Fungsi SQL Standar yang Dipakai
+
+| Kebutuhan | Fungsi PostgreSQL |
+| :--- | :--- |
+| **1 tombol penuh (1 baris)** | `jsonb_build_array(jsonb_build_array(jsonb_build_object('text', 'Label', 'key', 'kunci_1')))` |
+| **2 tombol sejajar (grid 2 kolom)** | `jsonb_build_array(jsonb_build_object('text', 'Kiri', 'key', 'k1'), jsonb_build_object('text', 'Kanan', 'key', 'k2'))` |
+| **Banyak tombol dinamis dari baris tabel** | `jsonb_agg(jsonb_build_array(jsonb_build_object('text', label_kolom, 'key', 'pfx_' \|\| id)))` |
+| **Isi detail 1 level (teks)** | `jsonb_build_object('kunci_1', E'📋 <b>Judul</b>\nIsi detail...')` |
+| **Isi detail dinamis dari baris tabel** | `jsonb_object_agg('pfx_' \|\| id, format(E'📌 <b>%s</b>\n%s', judul, isi))` |
+| **Gabung beberapa tombol / detail** | Pakai operator **`\|\|`** |
+| **Final `SELECT`** | Selalu cast ke `::text` (`buttons::text AS buttons`, `button_details::text AS button_details`) |
+
+### Contoh Cepat Siap Pakai (Dasar)
+
+**1. Statis / 1 Level (Paling Simpel):**
+```sql
+SELECT
+    '6282362851796' AS user_hp,
+    '📊 <b>Rekap Hari Ini</b>' AS pesan,
+
+    -- [buttons] = tombol yang tampil di pesan pertama (ARRAY 2D: baris -> tombol)
+    jsonb_build_array(
+        jsonb_build_array(jsonb_build_object('text', '🔍 Lihat Detail', 'key', 'det_1')),
+        jsonb_build_array(jsonb_build_object('text', '❓ Panduan', 'key', 'help'))
+    )::text AS buttons,
+
+    -- [button_details] = isi saat tombol diklik (OBJECT: "key" -> teks)
+    jsonb_build_object(
+        'det_1', E'📋 <b>Detail Data</b>\n1. Item A\n2. Item B',
+        'help',  E'❓ <b>Panduan</b>\nKlik tombol di atas untuk lihat detail.'
+    )::text AS button_details;
+```
+
+**2. Nested / 2 Level (Ada Tombol Lagi di Dalamnya):**
+```sql
+SELECT
+    '6282362851796' AS user_hp,
+    '📊 <b>Rekap Hari Ini</b>' AS pesan,
+
+    -- [buttons] hanya berisi tombol Level 1
+    jsonb_build_array(
+        jsonb_build_array(jsonb_build_object('text', '🔍 Daftar Item', 'key', 'menu_list'))
+    )::text AS buttons,
+
+    -- [button_details] mendefinisikan layar Level 2 & Level 3
+    jsonb_build_object(
+        'menu_list', jsonb_build_object(
+            'text', E'📋 <b>Pilih Item:</b>',
+            'buttons', jsonb_build_array(
+                jsonb_build_array(jsonb_build_object('text', '📦 Item A', 'key', 'item_a')),
+                jsonb_build_array(jsonb_build_object('text', '⬅️ Kembali', 'key', '__back__'))
+            )
+        ),
+        'item_a', jsonb_build_object(
+            'text', E'📦 <b>Detail Item A</b>\nStok: 10 pcs',
+            'buttons', jsonb_build_array(
+                jsonb_build_array(jsonb_build_object('text', '⬅️ Kembali ke Daftar', 'key', 'menu_list')),
+                jsonb_build_array(jsonb_build_object('text', '🏠 Rekap', 'key', '__back__'))
+            )
+        )
+    )::text AS button_details;
+```
+
+**3. Dinamis dari Baris Tabel (`jsonb_agg` & `jsonb_object_agg`):**
+```sql
+SELECT
+    '6282362851796' AS user_hp,
+    format('📊 <b>Total Data: %s</b>', COUNT(*)) AS pesan,
+
+    -- 1 tombol otomatis terbuat untuk setiap baris tabel
+    jsonb_agg(
+        jsonb_build_array(
+            jsonb_build_object('text', nama_cabang, 'key', 'cab_' || kode_cabang)
+        )
+    )::text AS buttons,
+
+    -- 1 detail otomatis terbuat untuk setiap baris tabel
+    jsonb_object_agg(
+        'cab_' || kode_cabang,
+        format(E'🏢 <b>%s</b>\nKota: %s', nama_cabang, kota)
+    )::text AS button_details
+FROM sch_erp_hr.mhs_cabang;
+```
 
 ### Mekanisme Saat Tombol Diklik (Mendukung Data Panjang / Banyak Baris)
 - Saat pesan dikirim, Darkosync menyimpan seluruh isi `button_details` ke tabel `telegram_interactive_messages` dan hanya mengirim token pendek `d:<token>:<index>` ke `callback_data` Telegram (sehingga **aman dari batas 64 byte Telegram** meski isi detailnya sangat panjang).
