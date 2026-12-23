@@ -543,3 +543,55 @@ SELECT
 FROM summary
 WHERE total_cabang > 0;
 ```
+
+---
+
+## 8. Detail Panjang Multi-Pesan (`messages`: 1 Item = 1 Bubble) + Nested Button
+
+Jika hasil detail dari sebuah tombol sangat panjang (banyak dokumen / baris data), Anda bisa mengaturnya agar dikirim **1 item = 1 bubble pesan Telegram** menggunakan field **`messages`** (array JSON string) di dalam `button_details`.
+
+### Aturan Perilaku
+- Jika `messages` berisi **1 item** (≤ 3.900 karakter): bot mengedit pesan in-place (`editMessageText`).
+- Jika `messages` berisi **> 1 item**: bot mengirim tiap elemen `messages` secara berurutan (1 elemen = 1 bubble terpisah, melewati rate limiter Telegram). Jika salah satu elemen sendiri > 3.900 karakter, otomatis di-chunk tanpa terpotong.
+- **Tombol nested (`buttons`)** hanya dipasang pada **bubble terakhir**.
+- Saat user menekan **`⬅️ Kembali`**, bubble-bubble detail sebelumnya tetap tersimpan di riwayat chat, dan bubble terakhir diedit menjadi menu tujuan.
+
+### Contoh SQL Dinamis dengan `jsonb_agg` untuk `messages` + Nested Button
+
+```sql
+WITH detail_items AS (
+    -- Setiap baris di sini akan menjadi 1 bubble pesan tersendiri di Telegram
+    SELECT
+        h.kode_doc,
+        format(
+            E'📄 <b>Dokumen: %s</b>\n━━━━━━━━━━━━━━━━━━━━\n👤 Pemohon: %s\n📅 Tanggal: %s\n📝 Keterangan: %s',
+            h.kode_doc, h.pemohon, TO_CHAR(h.tanggal, 'DD Mon YYYY'), h.keterangan
+        ) AS bubble_text
+    FROM tabel_pengajuan_header h
+    WHERE h.status = 'PENDING'
+    ORDER BY h.tanggal ASC, h.kode_doc ASC
+)
+SELECT
+    '6282362851796' AS user_hp,
+    format('📊 <b>Rekap Pending: %s dokumen</b>', COUNT(*)) AS pesan,
+
+    -- Tombol Level 1
+    jsonb_build_array(
+        jsonb_build_array(
+            jsonb_build_object('text', format('🔍 Lihat Semua Detail (%s)', COUNT(*)), 'key', 'all_details')
+        )
+    )::text AS buttons,
+
+    -- button_details memakai "messages" (1 baris = 1 pesan) + "buttons" nested di pesan terakhir
+    jsonb_build_object(
+        'all_details', jsonb_build_object(
+            'messages', jsonb_agg(bubble_text),
+            'buttons', jsonb_build_array(
+                jsonb_build_array(jsonb_build_object('text', '❓ Panduan', 'key', 'help')),
+                jsonb_build_array(jsonb_build_object('text', '⬅️ Kembali ke Rekap', 'key', '__back__'))
+            )
+        ),
+        'help', E'❓ <b>Panduan</b>\nSetiap dokumen dikirim dalam 1 bubble agar rapi. Gunakan tombol pada pesan terakhir untuk navigasi.'
+    )::text AS button_details
+FROM detail_items;
+```
