@@ -472,6 +472,8 @@ export const S3GalleryView: React.FC = () => {
   const [testingSyncSsh, setTestingSyncSsh] = useState(false);
   const [syncLogsJobName, setSyncLogsJobName] = useState<string | null>(null);
   const [syncLogs, setSyncLogs] = useState<S3SyncLogItem[]>([]);
+  const [syncLogsFilter, setSyncLogsFilter] = useState<'ALL' | 'UPLOADED' | 'SKIPPED' | 'FAILED'>('ALL');
+  const [syncLogsSearch, setSyncLogsSearch] = useState('');
 
   const selectedProfile = useMemo(
     () => profiles.find((p) => p.id === selectedProfileId) || null,
@@ -4423,31 +4425,83 @@ export const S3GalleryView: React.FC = () => {
               </div>
 
               {syncLogsJobName && (
-                <div className="bg-bg-editor border border-border-main rounded-xl p-3 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold">Log Checkpoint Terbaru: {syncLogsJobName}</span>
-                    <button
-                      type="button"
-                      onClick={() => setSyncLogsJobName(null)}
-                      className="text-text-muted hover:text-text-main"
-                    >
-                      Tutup
-                    </button>
-                  </div>
-                  <div className="max-h-48 overflow-y-auto space-y-1 font-mono text-[11px]">
-                    {syncLogs.length === 0 ? (
-                      <p className="text-text-muted">Belum ada log eksekusi.</p>
-                    ) : (
-                      syncLogs.map((l, i) => (
-                        <div key={`${l.relPath}-${i}`} className="flex items-start justify-between gap-2 border-b border-border-main/40 pb-1">
-                          <span className="truncate text-text-main">{l.relPath}</span>
-                          <span className={clsx('shrink-0 font-bold', l.status === 'FAILED' ? 'text-red-500' : 'text-emerald-500')}>
-                            {l.status}
-                            {l.errorMessage ? `: ${l.errorMessage}` : ''}
-                          </span>
-                        </div>
-                      ))
-                    )}
+                <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4" onClick={() => setSyncLogsJobName(null)}>
+                  <div
+                    className="bg-bg-panel border border-border-main rounded-2xl shadow-2xl w-full max-w-3xl max-h-[82vh] flex flex-col overflow-hidden"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between px-4 py-3 border-b border-border-main">
+                      <div>
+                        <h4 className="font-bold text-sm text-text-main">Log Checkpoint: {syncLogsJobName}</h4>
+                        <p className="text-[11px] text-text-muted">Menampilkan hingga 100 file terbaru (FAILED diprioritaskan di atas).</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSyncLogsJobName(null)}
+                        className="px-2.5 py-1 rounded-lg border border-border-main text-xs text-text-muted hover:text-text-main hover:bg-bg-hover cursor-pointer"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 border-b border-border-main bg-bg-editor/40 text-xs">
+                      <div className="flex items-center gap-1">
+                        {(['ALL', 'UPLOADED', 'SKIPPED', 'FAILED'] as const).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setSyncLogsFilter(st)}
+                            className={clsx(
+                              'px-2.5 py-1 rounded-lg font-semibold cursor-pointer border text-[11px]',
+                              syncLogsFilter === st
+                                ? 'bg-blue-600 text-white border-blue-600'
+                                : 'bg-bg-panel text-text-muted border-border-main hover:text-text-main'
+                            )}
+                          >
+                            {st === 'ALL' ? `Semua (${syncLogs.length})` : `${st} (${syncLogs.filter((l) => l.status === st).length})`}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="text"
+                        value={syncLogsSearch}
+                        onChange={(e) => setSyncLogsSearch(e.target.value)}
+                        placeholder="Cari nama file..."
+                        className="flex-1 min-w-[160px] bg-bg-panel border border-border-main rounded-lg px-2.5 py-1 text-xs outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div className="flex-1 overflow-y-auto p-4 space-y-1.5 font-mono text-[11px]">
+                      {(() => {
+                        const filtered = syncLogs.filter((l) => {
+                          if (syncLogsFilter !== 'ALL' && l.status !== syncLogsFilter) return false;
+                          if (syncLogsSearch.trim() && !l.relPath.toLowerCase().includes(syncLogsSearch.trim().toLowerCase())) return false;
+                          return true;
+                        });
+                        if (filtered.length === 0) {
+                          return <p className="text-text-muted text-center py-8 font-sans">Tidak ada log yang cocok dengan filter.</p>;
+                        }
+                        return filtered.map((l, i) => (
+                          <div key={`${l.relPath}-${i}`} className="flex items-start justify-between gap-3 border-b border-border-main/40 pb-1.5">
+                            <div className="min-w-0">
+                              <div className="truncate text-text-main">{l.relPath}</div>
+                              {l.updatedAt && <div className="text-[10px] text-text-muted">{new Date(l.updatedAt).toLocaleString('id-ID')}</div>}
+                            </div>
+                            <span
+                              className={clsx(
+                                'shrink-0 px-2 py-0.5 rounded font-bold text-[10px]',
+                                l.status === 'FAILED'
+                                  ? 'bg-red-500/15 text-red-500'
+                                  : l.status === 'SKIPPED'
+                                  ? 'bg-amber-500/15 text-amber-500'
+                                  : 'bg-emerald-500/15 text-emerald-500'
+                              )}
+                            >
+                              {l.status}
+                              {l.errorMessage ? `: ${l.errorMessage}` : ''}
+                            </span>
+                          </div>
+                        ));
+                      })()}
+                    </div>
                   </div>
                 </div>
               )}

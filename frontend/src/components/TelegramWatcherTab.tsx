@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import {
   Zap, Plus, Play, Trash2, Edit2, Power, Radio, Webhook,
-  Code2, Copy, Check, RotateCcw, X, Clock, Search, ChevronDown, Users
+  Code2, Copy, Check, RotateCcw, X, Clock, Search, ChevronDown, Users, Terminal
 } from 'lucide-react';
 import clsx from 'clsx';
 
@@ -29,6 +29,31 @@ export interface TelegramWatcherItem {
   lastStatus?: string;
   lastMessage?: string;
 }
+
+interface BotCommandItem {
+  id?: string;
+  botId: string;
+  watcherId?: string;
+  command: string;
+  description: string;
+  connectionId?: string;
+  sqlQuery: string;
+  templateMessage?: string;
+  allowedChatIds?: string;
+  active: boolean;
+}
+
+const emptyCommand = (w: TelegramWatcherItem): BotCommandItem => ({
+  botId: w.botId,
+  watcherId: w.id,
+  command: '',
+  description: '',
+  connectionId: w.connectionId,
+  sqlQuery: '',
+  templateMessage: '{{pesan}}',
+  allowedChatIds: '',
+  active: true,
+});
 
 interface TelegramWatcherTabProps {
   bots: Array<{ id: string; name: string; botUsername?: string }>;
@@ -77,6 +102,82 @@ export const TelegramWatcherTab: React.FC<TelegramWatcherTabProps> = ({
   const [isCustomGroupInput, setIsCustomGroupInput] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
+  const [commands, setCommands] = useState<BotCommandItem[]>([]);
+  const [cmdWatcher, setCmdWatcher] = useState<TelegramWatcherItem | null>(null);
+  const [editingCmd, setEditingCmd] = useState<BotCommandItem | null>(null);
+  const [cmdAccessMode, setCmdAccessMode] = useState<'PUBLIC' | 'RESTRICTED'>('PUBLIC');
+  const [cmdManualChatId, setCmdManualChatId] = useState('');
+  const [savingCmd, setSavingCmd] = useState(false);
+
+  const fetchCommands = async () => {
+    try {
+      const res = await axios.get('/api/telegram/commands');
+      setCommands(res.data || []);
+    } catch (e) {
+      console.error('Failed to fetch bot commands', e);
+    }
+  };
+
+  const openCommandModal = (w: TelegramWatcherItem) => {
+    setCmdWatcher(w);
+    setEditingCmd(emptyCommand(w));
+    setCmdAccessMode('PUBLIC');
+    setCmdManualChatId('');
+    fetchCommands();
+  };
+
+  const saveCommand = async () => {
+    if (!editingCmd || !cmdWatcher) return;
+    const cleanCmd = editingCmd.command.trim().replace(/^\/+/, '').toLowerCase().replace(/[^a-z0-9_]/g, '');
+    if (!cleanCmd || !editingCmd.sqlQuery.trim()) {
+      alert('Command dan SQL Query wajib diisi!');
+      return;
+    }
+    setSavingCmd(true);
+    try {
+      const payload: BotCommandItem = {
+        ...editingCmd,
+        botId: cmdWatcher.botId,
+        watcherId: cmdWatcher.id,
+        connectionId: cmdWatcher.connectionId,
+        command: cleanCmd,
+        allowedChatIds: cmdAccessMode === 'RESTRICTED' ? (editingCmd.allowedChatIds || '') : '',
+      };
+      if (editingCmd.id) {
+        await axios.put(`/api/telegram/commands/${editingCmd.id}`, payload);
+      } else {
+        await axios.post('/api/telegram/commands', payload);
+      }
+      await fetchCommands();
+      setEditingCmd(emptyCommand(cmdWatcher));
+      setCmdAccessMode('PUBLIC');
+    } catch (e: any) {
+      alert(e.response?.data?.error || 'Gagal menyimpan command.');
+    } finally {
+      setSavingCmd(false);
+    }
+  };
+
+  const deleteCommand = async (id: string) => {
+    if (!confirm('Hapus slash command ini?')) return;
+    try {
+      await axios.delete(`/api/telegram/commands/${id}`);
+      await fetchCommands();
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const toggleCmdChatId = (chatId: string) => {
+    if (!editingCmd) return;
+    const cur = (editingCmd.allowedChatIds || '')
+      .split(/[,;\s]+/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    const next = cur.includes(chatId) ? cur.filter(c => c !== chatId) : [...cur, chatId];
+    setEditingCmd({ ...editingCmd, allowedChatIds: next.join(',') });
+  };
+
   const availableGroups = Array.from(
     new Set([
       'General',
@@ -112,6 +213,7 @@ export const TelegramWatcherTab: React.FC<TelegramWatcherTabProps> = ({
   useEffect(() => {
     if (!modalOnly) {
       fetchWatchers();
+      fetchCommands();
     }
   }, [modalOnly]);
 
@@ -425,6 +527,19 @@ EXECUTE FUNCTION fn_http_${cleanTbl}_tg();`;
                       )}
                     >
                       <Power className="w-3 h-3" /> {w.active ? 'Aktif' : 'Nonaktif'}
+                    </button>
+                    <button
+                      onClick={() => openCommandModal(w)}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer border bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border-sky-500/30"
+                      title="Kelola Custom Slash Command untuk Watcher ini"
+                    >
+                      <Terminal className="w-3 h-3" />
+                      Command
+                      {commands.filter(c => c.watcherId === w.id).length > 0 && (
+                        <span className="ml-0.5 px-1.5 rounded-full bg-sky-500 text-white text-[10px]">
+                          {commands.filter(c => c.watcherId === w.id).length}
+                        </span>
+                      )}
                     </button>
                     <button
                       onClick={() => { setEditing(w); setIsModalOpen(true); }}
@@ -1033,6 +1148,230 @@ EXECUTE FUNCTION fn_http_${cleanTbl}_tg();`;
               >
                 {copiedKey === 'sql-guide' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedKey === 'sql-guide' ? 'Copied' : 'Copy SQL'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Slash Command Modal (Per Watcher / Bot) */}
+      {cmdWatcher && editingCmd && (
+        <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-bg-panel border border-border-main rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-border-main flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-text-main flex items-center gap-2">
+                  <Terminal className="w-4 h-4 text-sky-400" />
+                  Slash Command — {cmdWatcher.name}
+                </h3>
+                <p className="text-[11px] text-text-muted">
+                  Otomatis tersinkron ke menu <code>/</code> Telegram (setMyCommands). Support <code>buttons</code>, <code>button_details</code>, nested &amp; <code>messages</code>.
+                </p>
+              </div>
+              <button onClick={() => setCmdWatcher(null)} className="text-text-muted hover:text-text-main cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {/* List existing commands */}
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-text-muted">
+                  Daftar Command Terdaftar ({commands.filter(c => c.watcherId === cmdWatcher.id).length})
+                </div>
+                {commands.filter(c => c.watcherId === cmdWatcher.id).length === 0 ? (
+                  <p className="text-xs text-text-muted italic py-2">Belum ada custom command untuk watcher ini.</p>
+                ) : (
+                  commands
+                    .filter(c => c.watcherId === cmdWatcher.id)
+                    .map(cmd => {
+                      const restrictedList = (cmd.allowedChatIds || '').split(/[,;\s]+/).filter(Boolean);
+                      return (
+                        <div key={cmd.id} className="bg-bg-editor border border-border-main rounded-xl p-3 flex items-start justify-between gap-3 text-xs">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <code className="font-bold text-sky-400">/{cmd.command}</code>
+                              <span className={clsx('px-1.5 py-0.5 rounded text-[10px] font-bold', cmd.active ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-700 text-slate-300')}>
+                                {cmd.active ? 'Aktif' : 'Nonaktif'}
+                              </span>
+                              <span className={clsx('px-1.5 py-0.5 rounded text-[10px] font-bold', restrictedList.length > 0 ? 'bg-amber-500/15 text-amber-400' : 'bg-blue-500/15 text-blue-400')}>
+                                {restrictedList.length > 0 ? `Terbatas (${restrictedList.length} user)` : 'Publik'}
+                              </span>
+                            </div>
+                            <div className="text-text-muted text-[11px]">{cmd.description}</div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCmd(cmd);
+                                setCmdAccessMode(restrictedList.length > 0 ? 'RESTRICTED' : 'PUBLIC');
+                              }}
+                              className="p-1.5 rounded-lg bg-bg-panel hover:bg-white/10 text-text-muted hover:text-text-main cursor-pointer"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => cmd.id && deleteCommand(cmd.id)}
+                              className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+
+              {/* Form create / edit command */}
+              <div className="border-t border-border-main pt-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-text-main">{editingCmd.id ? `Edit /${editingCmd.command}` : 'Tambah Command Baru'}</span>
+                  {editingCmd.id && (
+                    <button
+                      type="button"
+                      onClick={() => { setEditingCmd(emptyCommand(cmdWatcher)); setCmdAccessMode('PUBLIC'); }}
+                      className="text-[11px] text-sky-400 hover:underline cursor-pointer"
+                    >
+                      + Buat Baru
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-muted mb-1">Command (tanpa spasi, huruf kecil)</label>
+                    <input
+                      type="text"
+                      value={editingCmd.command}
+                      onChange={e => setEditingCmd({ ...editingCmd, command: e.target.value })}
+                      placeholder="contoh: rekap_cabang"
+                      className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-1.5 text-xs font-mono text-text-main outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-muted mb-1">Deskripsi di Menu Telegram</label>
+                    <input
+                      type="text"
+                      value={editingCmd.description}
+                      onChange={e => setEditingCmd({ ...editingCmd, description: e.target.value })}
+                      placeholder="Lihat rekap cabang terbaru"
+                      className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-1.5 text-xs text-text-main outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-text-muted mb-1">
+                    SQL Query (param otomatis: <code>:chat_id</code>, <code>:user_email</code>, <code>:user_hp</code>)
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={editingCmd.sqlQuery}
+                    onChange={e => setEditingCmd({ ...editingCmd, sqlQuery: e.target.value })}
+                    placeholder="SELECT '📊 <b>Rekap</b>' AS pesan, buttons::text AS buttons, button_details::text AS button_details FROM ..."
+                    className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-2 text-xs font-mono text-emerald-300 outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-muted mb-1">Template Pesan</label>
+                    <input
+                      type="text"
+                      value={editingCmd.templateMessage || '{{pesan}}'}
+                      onChange={e => setEditingCmd({ ...editingCmd, templateMessage: e.target.value })}
+                      className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-1.5 text-xs font-mono text-text-main outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-muted mb-1">Akses User</label>
+                    <select
+                      value={cmdAccessMode}
+                      onChange={e => setCmdAccessMode(e.target.value as 'PUBLIC' | 'RESTRICTED')}
+                      className="w-full bg-bg-editor border border-border-main rounded-lg px-3 py-1.5 text-xs text-text-main outline-none"
+                    >
+                      <option value="PUBLIC">Publik (Semua User Bot)</option>
+                      <option value="RESTRICTED">Terbatas (User Tertentu)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {cmdAccessMode === 'RESTRICTED' && (
+                  <div className="bg-bg-editor border border-border-main rounded-xl p-3 space-y-2">
+                    <div className="text-[11px] font-bold text-amber-400">Pilih User yang Diizinkan (otomatis tampil di menu / user tersebut saja):</div>
+                    <div className="max-h-36 overflow-y-auto space-y-1">
+                      {contacts
+                        .filter(c => !c.botId || c.botId === cmdWatcher.botId)
+                        .map(c => {
+                          const selected = (editingCmd.allowedChatIds || '').split(/[,;\s]+/).filter(Boolean).includes(c.chatId);
+                          return (
+                            <label key={c.id} className="flex items-center gap-2 text-[11px] cursor-pointer hover:bg-white/5 px-2 py-1 rounded">
+                              <input
+                                type="checkbox"
+                                checked={selected}
+                                onChange={() => toggleCmdChatId(c.chatId)}
+                                className="rounded"
+                              />
+                              <span className="font-semibold text-text-main">{c.name || c.firstName || c.username || c.chatId}</span>
+                              <span className="font-mono text-text-muted">({c.chatId}{c.phoneNumber ? ` · ${c.phoneNumber}` : ''})</span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={cmdManualChatId}
+                        onChange={e => setCmdManualChatId(e.target.value)}
+                        placeholder="Tambah Chat ID manual..."
+                        className="flex-1 bg-bg-panel border border-border-main rounded-lg px-2.5 py-1 text-[11px] font-mono outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const v = cmdManualChatId.trim();
+                          if (v) {
+                            toggleCmdChatId(v);
+                            setCmdManualChatId('');
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        + Tambah
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingCmd.active}
+                    onChange={e => setEditingCmd({ ...editingCmd, active: e.target.checked })}
+                  />
+                  <span>Command Aktif</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-border-main flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCmdWatcher(null)}
+                className="px-4 py-2 rounded-xl bg-bg-editor text-xs font-bold text-text-muted hover:text-text-main cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                type="button"
+                disabled={savingCmd}
+                onClick={saveCommand}
+                className="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {savingCmd ? 'Menyimpan...' : 'Simpan & Sync ke Telegram'}
               </button>
             </div>
           </div>
