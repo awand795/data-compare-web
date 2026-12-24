@@ -67,16 +67,16 @@ Bulan ke-2 dan seterusnya (jika tidak ada file baru dan download masih di bawah 
 
 ## 4. Perbandingan Biaya Sync Rutin: `Overwrite = OFF` vs `Overwrite = ON`
 
-Untuk total **30 GB** yang di-sync ulang **setiap hari (30x/bulan)**, dibagi berdasarkan ukuran file:
+Untuk total **30 GB** yang di-sync ulang **setiap hari (30x/bulan)**, dibagi berdasarkan ukuran file (**sudah termasuk Storage 30 GB/bulan**):
 
-| Skenario (Total 30 GB) | Mode Sync | Upload Ulang (`PUT` / bulan) | Biaya Request / Bulan |
-| :--- | :--- | :---: | :---: |
-| **A. File Kecil (~300 KB)** *(~100.000 file)* | `Overwrite = OFF` | Hanya file baru/berubah | **~$0.00 (Rp 0)** |
-| **A. File Kecil (~300 KB)** *(~100.000 file)* | `Overwrite = ON` | `30 × 100.000 = 3.000.000 PUT` | **`$15.00 (Rp 276.375) / bulan`** |
-| **B. File Sedang (~1 MB)** *(~30.000 file)* | `Overwrite = OFF` | Hanya file baru/berubah | **~$0.00 (Rp 0)** |
-| **B. File Sedang (~1 MB)** *(~30.000 file)* | `Overwrite = ON` | `30 × 30.000 = 900.000 PUT` | **`$4.50 (Rp 82.913) / bulan`** |
-| **C. File Besar (~3 MB)** *(~10.000 file)* | `Overwrite = OFF` | Hanya file baru/berubah | **~$0.00 (Rp 0)** |
-| **C. File Besar (~3 MB)** *(~10.000 file)* | `Overwrite = ON` | `30 × 10.000 = 300.000 PUT` | **`$1.50 (Rp 27.638) / bulan`** |
+| Skenario (Total 30 GB) | Mode Sync | Upload Ulang (`PUT` / bulan) | Biaya Request `PUT` / bln | Storage 30 GB / bln | **Total / Bulan** |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| **A. File Kecil (~300 KB)** *(~100.000 file)* | `Overwrite = OFF` | Hanya file baru/berubah | ~$0.00 (Rp 0) | $0.75 (Rp 13.819) | **~$0.75 (Rp 13.819)** |
+| **A. File Kecil (~300 KB)** *(~100.000 file)* | `Overwrite = ON` | `30 × 100.000 = 3.000.000 PUT` | $15.00 (Rp 276.375) | $0.75 (Rp 13.819) | **$15.75 (Rp 290.194)** |
+| **B. File Sedang (~1 MB)** *(~30.000 file)* | `Overwrite = OFF` | Hanya file baru/berubah | ~$0.00 (Rp 0) | $0.75 (Rp 13.819) | **~$0.75 (Rp 13.819)** |
+| **B. File Sedang (~1 MB)** *(~30.000 file)* | `Overwrite = ON` | `30 × 30.000 = 900.000 PUT` | $4.50 (Rp 82.913) | $0.75 (Rp 13.819) | **$5.25 (Rp 96.731)** |
+| **C. File Besar (~3 MB)** *(~10.000 file)* | `Overwrite = OFF` | Hanya file baru/berubah | ~$0.00 (Rp 0) | $0.75 (Rp 13.819) | **~$0.75 (Rp 13.819)** |
+| **C. File Besar (~3 MB)** *(~10.000 file)* | `Overwrite = ON` | `30 × 10.000 = 300.000 PUT` | $1.50 (Rp 27.638) | $0.75 (Rp 13.819) | **$2.25 (Rp 41.456)** |
 
 *(Bandwidth upload/ingress tetap **$0.00 (Rp 0)** pada kedua mode, namun biaya request `PUT` akan menumpuk jika `Overwrite = ON` dipakai untuk sync rutin — terutama untuk file kecil yang jumlahnya banyak.)*
 
