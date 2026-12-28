@@ -617,7 +617,7 @@ Query SQL disimpan aman di database internal Darkosync (`telegram_interactive_me
 
 **Parameter otomatis yang selalu tersedia:** `:chat_id`, `:user_email`, dan `:user_hp` dari user Telegram yang mengklik tombol.
 
-### Contoh SQL Dinamis di Trigger / Watcher / Schedule
+### Contoh 1: Tombol `UPDATE` (dengan Konfirmasi) & Tombol `SELECT` Live
 
 ```json
 {
@@ -633,3 +633,18 @@ Query SQL disimpan aman di database internal Darkosync (`telegram_interactive_me
   }
 }
 ```
+
+### Contoh 2: Ambil Detail dari **Tabel Lain** Secara Live Saat Tombol Diklik (Chained `buttons`)
+
+Cocok jika data detailnya ada di **tabel lain** dan Anda ingin datanya selalu **real-time terbaru** saat tombol diklik (bukan snapshot lama):
+
+```json
+{
+  "detail_karyawan_C001": {
+    "action_sql": "SELECT format(E'👥 <b>Karyawan Cabang %s</b>\\n━━━━━━━━━━━━━━━━━━━━\\n%s', :kode_cabang, COALESCE(STRING_AGG(format('• <b>%s</b> — %s', nama_karyawan, jabatan), E'\\n' ORDER BY nama_karyawan), '<i>Belum ada data.</i>')) AS pesan FROM sch_erp_hr.mhs_karyawan WHERE kode_cabang = :kode_cabang",
+    "params": { "kode_cabang": "C001" }
+  }
+}
+```
+
+*(Jika query `SELECT` di dalam `action_sql` ikut mengembalikan kolom `buttons` dan `button_details`, Darkosync otomatis mengaktifkan tombol lanjutan tersebut secara berantai.)*
