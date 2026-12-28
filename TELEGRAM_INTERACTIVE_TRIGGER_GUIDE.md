@@ -595,3 +595,41 @@ SELECT
     )::text AS button_details
 FROM detail_items;
 ```
+
+---
+
+## 9. Tombol Aksi SQL Dinamis (`action_sql`: `UPDATE` / `SELECT` Live saat Diklik)
+
+Selain menampilkan detail statis/snapshot, tombol di `button_details` juga bisa **menjalankan query SQL dinamis saat diklik** (misal: **Approve**, **Reject**, atau **Refresh Data Terbaru**).
+
+Query SQL disimpan aman di database internal Darkosync (`telegram_interactive_messages`) dan **tidak pernah dikirim ke Telegram/user**.
+
+### Field Opsional pada Object `button_details`
+| Field | Fungsi |
+| :--- | :--- |
+| `action_sql` | Query SQL yang dieksekusi (`UPDATE`/`INSERT`/`DELETE` atau `SELECT`/`WITH`/`RETURNING`) |
+| `params` | Object parameter tambahan (misal `{"id": "123"}`) |
+| `confirm_text` | Jika diisi, bot meminta konfirmasi (**✅ Ya, Lanjutkan** / **❌ Batal**) sebelum eksekusi |
+| `success_text` | Pesan sukses (bisa pakai `{{rows_affected}}`) |
+| `empty_text` | Pesan jika 0 baris berubah / 0 baris ditemukan |
+| `allowed_chat_ids` | Daftar Chat ID yang diizinkan menekan tombol (dipisah koma) |
+| `connection_id` | Opsional override koneksi DB (default otomatis memakai koneksi Watcher/Schedule/Command pengirim) |
+
+**Parameter otomatis yang selalu tersedia:** `:chat_id`, `:user_email`, dan `:user_hp` dari user Telegram yang mengklik tombol.
+
+### Contoh SQL Dinamis di Trigger / Watcher / Schedule
+
+```json
+{
+  "approve_123": {
+    "action_sql": "UPDATE sch_erp.pengajuan SET status = 'APPROVED', approved_by = :user_email, approved_at = NOW() WHERE id = :id AND status = 'PENDING'",
+    "params": { "id": "123" },
+    "confirm_text": "Yakin ingin menyetujui pengajuan #123?",
+    "success_text": "✅ <b>Pengajuan #123 berhasil di-approve!</b> ({{rows_affected}} baris)",
+    "empty_text": "ℹ️ Pengajuan #123 sudah diproses sebelumnya."
+  },
+  "refresh_data": {
+    "action_sql": "SELECT format('📊 Total Pending: %s', COUNT(*)) AS pesan FROM sch_erp.pengajuan WHERE status = 'PENDING'"
+  }
+}
+```
