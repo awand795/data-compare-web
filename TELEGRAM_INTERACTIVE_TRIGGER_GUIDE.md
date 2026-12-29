@@ -648,3 +648,123 @@ Cocok jika data detailnya ada di **tabel lain** dan Anda ingin datanya selalu **
 ```
 
 *(Jika query `SELECT` di dalam `action_sql` ikut mengembalikan kolom `buttons` dan `button_details`, Darkosync otomatis mengaktifkan tombol lanjutan tersebut secara berantai.)*
+
+### Contoh 3 (Live di Server `tgw-4938f2cc`): 3-Level Drill-Down `action_sql` (`DEMO-ERP` Cabang)
+
+Contoh nyata yang sudah terpasang dan lolos test di watcher **`DEMO-ERP - Cabang Baru (Interaktif)`**:
+1. **Pesan utama** menampilkan **total cabang saat ini** + cabang baru yang masuk (`:kode_cabang`).
+2. Klik **`📋 Lihat Semua Daftar Cabang`** → menjalankan `action_sql` live untuk menampilkan daftar seluruh cabang + **tombol per satu-satu cabang**.
+3. Klik **salah satu tombol cabang** → menjalankan `action_sql` live (`WHERE kode_cabang = :kd_cab`) untuk menampilkan detail lengkap cabang tersebut.
+
+```sql
+WITH semua_cabang AS (
+    SELECT
+        c.kode_cabang,
+        c.nama_cabang,
+        c.kode_perusahaan,
+        COALESCE(NULLIF(TRIM(c.kota), ''), '-') AS kota,
+        COALESCE(NULLIF(TRIM(c.propinsi), ''), '-') AS propinsi,
+        COALESCE(NULLIF(TRIM(c.alamat), ''), '-') AS alamat,
+        COALESCE(NULLIF(TRIM(c.telepon), ''), '-') AS telepon,
+        COALESCE(NULLIF(TRIM(c.email1), ''), '-') AS email1,
+        COALESCE(NULLIF(TRIM(c.input_by), ''), 'SYSTEM') AS input_by,
+        COALESCE(TO_CHAR(c.input_dt, 'DD Mon YYYY HH24:MI'), '-') AS waktu_input,
+        (c.kode_cabang = :kode_cabang) AS is_latest
+    FROM sch_erp_hr.mhs_cabang c
+    ORDER BY c.kode_cabang ASC
+),
+summary AS (
+    SELECT
+        COUNT(*) AS total_cabang,
+        MAX(CASE WHEN is_latest THEN format('• <code>%s</code> — <b>%s</b> (%s)', kode_cabang, nama_cabang, kota) END) AS cabang_terbaru,
+        jsonb_build_array(
+            jsonb_build_array(
+                jsonb_build_object(
+                    'text', format('📋 Lihat Semua Daftar Cabang (%s)', COUNT(*)),
+                    'key', 'semua_cabang'
+                )
+            ),
+            jsonb_build_array(
+                jsonb_build_object('text', '❓ Panduan', 'key', 'help')
+            )
+        ) AS buttons,
+        jsonb_build_object(
+            'semua_cabang',
+            jsonb_build_object(
+                'empty_text', 'ℹ️ Belum ada data cabang di database.',
+                'action_sql', $SQL_LIST$
+                    WITH list_cab AS (
+                        SELECT
+                            c.kode_cabang,
+                            c.nama_cabang,
+                            COALESCE(NULLIF(TRIM(c.kota), ''), '-') AS kota,
+                            ROW_NUMBER() OVER (ORDER BY c.kode_cabang ASC) AS rn
+                        FROM sch_erp_hr.mhs_cabang c
+                    )
+                    SELECT
+                        format(
+                            E'📋 <b>DAFTAR SEMUA CABANG (%s Total)</b>\n━━━━━━━━━━━━━━━━━━━━\n%s\n\n👇 <i>Pilih cabang di bawah untuk melihat detail live:</i>',
+                            COUNT(*),
+                            STRING_AGG(
+                                format('%s. <code>%s</code> — <b>%s</b> (%s)', rn, kode_cabang, nama_cabang, kota),
+                                E'\n' ORDER BY rn
+                            )
+                        ) AS pesan,
+                        (
+                            jsonb_agg(
+                                jsonb_build_array(
+                                    jsonb_build_object(
+                                        'text', format('🏢 %s — %s', kode_cabang, nama_cabang),
+                                        'key', 'cab_' || kode_cabang
+                                    )
+                                ) ORDER BY rn
+                            )
+                            || jsonb_build_array(
+                                jsonb_build_array(jsonb_build_object('text', '⬅️ Kembali ke Rekap', 'key', '__back__'))
+                            )
+                        )::text AS buttons,
+                        jsonb_object_agg(
+                            'cab_' || kode_cabang,
+                            jsonb_build_object(
+                                'params', jsonb_build_object('kd_cab', kode_cabang),
+                                'empty_text', 'ℹ️ Detail cabang tidak ditemukan.',
+                                'action_sql', $SQL_DET$
+                                    SELECT
+                                        format(
+                                            E'🏢 <b>DETAIL CABANG (LIVE)</b>\n━━━━━━━━━━━━━━━━━━━━\n📌 <b>Kode Cabang:</b> <code>%s</code>\n🏷 <b>Nama Cabang:</b> <b>%s</b>\n🏭 <b>Perusahaan:</b> <code>%s</code>\n📍 <b>Kota / Prov:</b> %s / %s\n🗺 <b>Alamat:</b> %s\n☎️ <b>Telepon:</b> %s\n📧 <b>Email:</b> %s\n👤 <b>Didaftarkan oleh:</b> %s\n🕒 <b>Waktu Input:</b> %s',
+                                            c.kode_cabang,
+                                            c.nama_cabang,
+                                            COALESCE(c.kode_perusahaan, '-'),
+                                            COALESCE(NULLIF(TRIM(c.kota), ''), '-'),
+                                            COALESCE(NULLIF(TRIM(c.propinsi), ''), '-'),
+                                            COALESCE(NULLIF(TRIM(c.alamat), ''), '-'),
+                                            COALESCE(NULLIF(TRIM(c.telepon), ''), '-'),
+                                            COALESCE(NULLIF(TRIM(c.email1), ''), '-'),
+                                            COALESCE(NULLIF(TRIM(c.input_by), ''), 'SYSTEM'),
+                                            COALESCE(TO_CHAR(c.input_dt, 'DD Mon YYYY HH24:MI'), '-')
+                                        ) AS pesan
+                                    FROM sch_erp_hr.mhs_cabang c
+                                    WHERE c.kode_cabang = :kd_cab
+                                $SQL_DET$
+                            )
+                        )::text AS button_details
+                    FROM list_cab
+                $SQL_LIST$
+            ),
+            'help',
+            E'❓ <b>Panduan Notifikasi Cabang Baru</b>\nKlik <b>📋 Lihat Semua Daftar Cabang</b> untuk menarik daftar terbaru secara live, lalu klik tombol cabang untuk melihat detail lengkapnya.'
+        ) AS button_details
+    FROM semua_cabang
+)
+SELECT
+    '6282362851796,62895603791267,6283847159919' AS user_hp,
+    format(
+        E'🏢 <b>PENAMBAHAN CABANG BARU</b>\n━━━━━━━━━━━━━━━━━━━━\n📊 <b>Total Cabang Saat Ini:</b> <b>%s Cabang</b>\n✨ <b>Cabang Baru Masuk:</b>\n%s\n\n👇 <i>Klik tombol di bawah untuk melihat seluruh daftar cabang:</i>',
+        total_cabang,
+        COALESCE(cabang_terbaru, '-')
+    ) AS pesan,
+    buttons::text AS buttons,
+    button_details::text AS button_details
+FROM summary
+WHERE total_cabang > 0;
+```
