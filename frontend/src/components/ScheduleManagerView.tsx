@@ -73,6 +73,7 @@ export const ScheduleManagerView: React.FC = () => {
     const [jobGroupName, setJobGroupName] = useState('General');
     const [isCustomGroupInput, setIsCustomGroupInput] = useState<boolean>(false);
     const [selectedTemplateId, setSelectedTemplateId] = useState('');
+    const [selectedSourceIds, setSelectedSourceIds] = useState<string[]>([]);
     const [cronExpression, setCronExpression] = useState('0 0 * * * *');
     const [telegramChannelId, setTelegramChannelId] = useState('');
     const [discordChannelId, setDiscordChannelId] = useState('');
@@ -391,10 +392,13 @@ export const ScheduleManagerView: React.FC = () => {
         }
 
         try {
+            const resolvedSourceIds = selectedSourceIds.length > 0
+                ? selectedSourceIds.join(',')
+                : (template.sourceConnectionId || '');
             const payload: Partial<ScheduleConfig> = {
                 name: jobPrefix,
                 groupName: getJobGroupName(jobGroupName),
-                sourceConnectionId: template.sourceConnectionId,
+                sourceConnectionId: resolvedSourceIds,
                 targetConnectionId: template.targetConnectionId,
                 sourceTable: 'multiple',
                 targetTable: 'multiple',
@@ -419,6 +423,7 @@ export const ScheduleManagerView: React.FC = () => {
             setJobPrefix('');
             setJobGroupName('General');
             setSelectedTemplateId('');
+            setSelectedSourceIds([]);
             
             loadSchedules();
         } catch (error) {
@@ -441,6 +446,12 @@ export const ScheduleManagerView: React.FC = () => {
         setTelegramChannelId(job.telegramChannelId || '');
         setDiscordChannelId(job.discordChannelId || '');
         setSaveFullData(job.saveFullData || false);
+        setSelectedSourceIds(
+            (job.sourceConnectionId || '')
+                .split(',')
+                .map(s => s.trim())
+                .filter(Boolean)
+        );
 
         if (job.mappings) {
             try {
@@ -1026,11 +1037,72 @@ export const ScheduleManagerView: React.FC = () => {
                                 </div>
                                 <div>
                                     <label className="block text-xs font-semibold text-text-muted mb-1 uppercase tracking-widest">Query Template</label>
-                                    <select required value={selectedTemplateId} onChange={e => setSelectedTemplateId(e.target.value)} className="w-full bg-bg-input border border-border-input rounded-xl px-3 py-2 text-sm focus:border-purple-500 focus:outline-none">
+                                    <select
+                                        required
+                                        value={selectedTemplateId}
+                                        onChange={e => {
+                                            const tid = e.target.value;
+                                            setSelectedTemplateId(tid);
+                                            const tpl = templates.find(t => t.id === tid);
+                                            if (tpl?.sourceConnectionId) {
+                                                setSelectedSourceIds(
+                                                    tpl.sourceConnectionId
+                                                        .split(',')
+                                                        .map(s => s.trim())
+                                                        .filter(Boolean)
+                                                );
+                                            }
+                                        }}
+                                        className="w-full bg-bg-input border border-border-input rounded-xl px-3 py-2 text-sm focus:border-purple-500 focus:outline-none"
+                                    >
                                         <option value="">Select a template...</option>
                                         {queryTemplates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                                     </select>
                                     {queryTemplates.length === 0 && <p className="text-[10px] text-amber-500 mt-1">No Query Workspace templates found. Please create one first.</p>}
+                                </div>
+                                <div>
+                                    <div className="flex items-center justify-between mb-1">
+                                        <label className="block text-xs font-semibold text-text-muted uppercase tracking-widest">
+                                            Source Connections (Multi-Source)
+                                        </label>
+                                        <span className="text-[10px] text-blue-400 font-mono">
+                                            {selectedSourceIds.length} selected{selectedSourceIds.length > 1 ? ' (SUM by key)' : ''}
+                                        </span>
+                                    </div>
+                                    <div className="max-h-36 overflow-y-auto bg-bg-input border border-border-input rounded-xl p-2 space-y-1">
+                                        {connections
+                                            .filter(c => (c.type || '').toLowerCase() !== 'clickhouse')
+                                            .map(c => {
+                                                const checked = selectedSourceIds.includes(c.id);
+                                                return (
+                                                    <label
+                                                        key={c.id}
+                                                        className={clsx(
+                                                            'flex items-center gap-2 px-2 py-1 rounded-lg text-xs cursor-pointer transition-colors',
+                                                            checked ? 'bg-purple-500/15 text-purple-300' : 'hover:bg-bg-hover text-text-main'
+                                                        )}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => {
+                                                                setSelectedSourceIds(prev =>
+                                                                    prev.includes(c.id)
+                                                                        ? prev.filter(id => id !== c.id)
+                                                                        : [...prev, c.id]
+                                                                );
+                                                            }}
+                                                            className="accent-purple-500"
+                                                        />
+                                                        <span className="truncate flex-1">{c.name}</span>
+                                                        <span className="text-[10px] text-text-muted font-mono shrink-0">{c.databaseName || c.type}</span>
+                                                    </label>
+                                                );
+                                            })}
+                                    </div>
+                                    <p className="text-[10px] text-text-muted mt-1">
+                                        Centang lebih dari 1 DB untuk menggabungkan &amp; menjumlahkan hasil count per key (mis. P008: CMU + CMU2 + CMU3).
+                                    </p>
                                 </div>
                                 <div>
                                     <div className="flex items-center justify-between mb-1">
